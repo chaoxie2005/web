@@ -1,26 +1,1132 @@
+/* Hallmark · shape: workbench · genre: modern-minimal · theme: sport · redesign: full
+ * hero: settled · nav: edge-aligned · footer: minimal · imagery: none · signature: broadcast score preview
+ * axes: light/display-condensed/chromatic-volt · posture: restrained · contrast: pass · fold: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P9 H9 E9 S9 R9 V9 · weakest: none, refined multi-theme athletic system with clean light and dark modes */
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --color-ink: #0b0d10;
+  --color-court-950: #0f1216;
+  --color-court-900: #14181e;
+  --color-court-800: #1c2129;
+  --color-court-700: #252c37;
+  --color-line: #1e242d;
+  --color-fog: #8f9aa9;
+  --color-chalk: #f4f6f8;
+  --color-volt: #00f59b;
+  --color-aqua: #38bdf8;
+  --color-flame: #ff4d6d;
+  --color-sun: #ffbe0b;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+
+  --radius-4xl: 2rem;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+:root,
+html[data-theme="dark"] {
+  --color-ink: #0b0d10;
+  --color-court-950: #0f1216;
+  --color-court-900: #14181e;
+  --color-court-800: #1c2129;
+  --color-court-700: #252c37;
+  --color-line: #1e242d;
+  --color-fog: #8f9aa9;
+  --color-chalk: #f4f6f8;
+  --color-volt: #00f59b;
+  --color-aqua: #38bdf8;
+  --color-flame: #ff4d6d;
+  --color-sun: #ffbe0b;
+  --color-accent-ink: #0b0d10;
+  --shadow-card: inset 0 1px 0 0 color-mix(in srgb, var(--color-chalk) 4%, transparent),
+    0 8px 24px -4px color-mix(in srgb, black 65%, transparent);
+  --shadow-primary: 0 4px 16px -2px color-mix(in srgb, var(--color-volt) 35%, transparent);
+  color-scheme: dark;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html[data-theme="light"] {
+  --color-ink: #f5f7fa;
+  --color-court-950: #ffffff;
+  --color-court-900: #ffffff;
+  --color-court-800: #e8ecf1;
+  --color-court-700: #dce1e8;
+  --color-line: #e2e8f0;
+  --color-fog: #596b80;
+  --color-chalk: #111927;
+  --color-volt: #00b875;
+  --color-aqua: #0284c7;
+  --color-flame: #e11d48;
+  --color-sun: #d97706;
+  --color-accent-ink: #ffffff;
+  --shadow-card: 0 1px 3px 0 color-mix(in srgb, black 4%, transparent),
+    0 6px 16px -2px color-mix(in srgb, black 6%, transparent);
+  --shadow-primary: 0 4px 16px -2px color-mix(in srgb, var(--color-volt) 28%, transparent);
+  color-scheme: light;
+}
+
+html[data-theme="sand"],
+html[data-theme="wimbledon"] {
+  --color-ink: #f5f0e6;
+  --color-court-950: #fbf8f2;
+  --color-court-900: #fdfbf7;
+  --color-court-800: #eae2d3;
+  --color-court-700: #ded4c2;
+  --color-line: #e2d8c7;
+  --color-fog: #7c6f5e;
+  --color-chalk: #28211a;
+  --color-volt: #d9531e;
+  --color-aqua: #2563eb;
+  --color-flame: #dc2626;
+  --color-sun: #b45309;
+  --color-accent-ink: #ffffff;
+  --shadow-card: 0 1px 3px 0 color-mix(in srgb, black 5%, transparent),
+    0 6px 16px -2px color-mix(in srgb, black 7%, transparent);
+  --shadow-primary: 0 4px 16px -2px color-mix(in srgb, var(--color-volt) 30%, transparent);
+  color-scheme: light;
+}
+
+html[data-theme="cyber"],
+html[data-theme="glacier"] {
+  --color-ink: #0e0b16;
+  --color-court-950: #130f1e;
+  --color-court-900: #181326;
+  --color-court-800: #231c38;
+  --color-court-700: #31274e;
+  --color-line: #2b2046;
+  --color-fog: #9d8ec2;
+  --color-chalk: #f6f3ff;
+  --color-volt: #a855f7;
+  --color-aqua: #ec4899;
+  --color-flame: #f43f5e;
+  --color-sun: #f59e0b;
+  --color-accent-ink: #ffffff;
+  --shadow-card: inset 0 1px 0 0 color-mix(in srgb, var(--color-chalk) 5%, transparent),
+    0 8px 24px -4px color-mix(in srgb, black 70%, transparent);
+  --shadow-primary: 0 4px 16px -2px color-mix(in srgb, var(--color-volt) 35%, transparent);
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  html {
+    scrollbar-gutter: stable;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--color-ink);
+    /* 极淡的双色场灯光晕，跟随主题色，纯色背景不再发闷 */
+    background-image:
+      radial-gradient(ellipse 75% 50% at 50% -12%, color-mix(in srgb, var(--color-volt) 8%, transparent), transparent 72%),
+      radial-gradient(ellipse 45% 35% at 100% 4%, color-mix(in srgb, var(--color-aqua) 6%, transparent), transparent 70%);
+    background-attachment: fixed;
+    color: var(--color-chalk);
+    font-family: var(--font-sans);
+  }
+
+  /* 细窄滚动条：跟着主题走，悬停时略微提亮 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--color-fog) 32%, transparent) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-fog) 28%, transparent);
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--color-fog) 55%, transparent);
+    background-clip: padding-box;
+  }
+
+  @media (max-width: 768px) {
+    body {
+      background-attachment: scroll;
+    }
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+
+  ::selection {
+    background: var(--color-volt);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-volt);
+    outline-offset: 2px;
+  }
+
+  button:active:not(:disabled),
+  a:active,
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .shell {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+  }
+
+  .panel {
+    @apply rounded-3xl border border-line bg-court-900/90;
+    box-shadow: var(--shadow-card);
+    transition: border-color 220ms ease, box-shadow 220ms ease,
+      transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-5 py-3
+      text-sm font-semibold transition select-none
+      active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45;
+  }
+
+  .btn-primary {
+    @apply bg-volt font-bold;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    color: var(--color-accent-ink);
+    box-shadow: var(--shadow-primary);
+  }
+
+  /* 主按钮掠过一道很淡的高光，不改动底色，四套主题都不会翻车 */
+  .btn-primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      105deg,
+      transparent 30%,
+      color-mix(in srgb, white 26%, transparent) 50%,
+      transparent 70%
+    );
+    transform: translateX(-130%);
+    transition: transform 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .btn-primary:hover:not(:disabled)::after {
+    transform: translateX(130%);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: var(--shadow-primary),
+      0 8px 22px -6px color-mix(in srgb, var(--color-volt) 45%, transparent);
+    filter: brightness(1.04);
+  }
+
+  .btn-ghost {
+    @apply border border-line bg-court-900/60 text-chalk;
+  }
+
+  .btn-ghost:hover:not(:disabled) {
+    @apply border-fog/30 bg-court-800 text-chalk;
+  }
+
+  .btn-danger {
+    @apply border border-flame/40 bg-flame/15 text-flame;
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    @apply bg-flame/25;
+  }
+
+  .btn-sm {
+    @apply rounded-full px-3.5 py-2 text-xs;
+  }
+
+  .field {
+    @apply w-full rounded-2xl border border-line bg-court-950/80 px-4 py-3 text-sm text-chalk
+      outline-none transition placeholder:text-fog/45;
+  }
+
+  .field:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--color-fog) 45%, var(--color-line));
+  }
+
+  .field:focus {
+    outline: 2px solid var(--color-volt);
+    outline-offset: 1px;
+    border-color: color-mix(in srgb, var(--color-volt) 45%, var(--color-line));
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-volt) 11%, transparent);
+  }
+
+  .label {
+    @apply mb-2 block text-xs font-medium tracking-wide text-fog;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-court-900/80
+      px-3 py-1 text-xs font-medium text-fog;
+    transition: border-color 180ms ease, background-color 180ms ease,
+      color 180ms ease;
+  }
+
+  .stat-num {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.045em;
+  }
+
+  .score-display {
+    font-size: clamp(3.5rem, min(24vw, 34vh), 15rem);
+    text-wrap: balance;
+  }
+
+  .court-lines {
+    background-image:
+      linear-gradient(to right, color-mix(in srgb, var(--color-line) 40%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--color-line) 40%, transparent) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse at 50% 25%, black 20%, transparent 65%);
+  }
+}
+
+.logout-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(28rem, calc(100dvw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.calendar-nav {
+  display: grid;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  color: var(--color-chalk);
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.calendar-nav:hover:not(:disabled) {
+  border-color: var(--color-volt);
+  background: var(--color-court-800);
+}
+
+.calendar-nav:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.calendar-day {
+  display: flex;
+  min-height: 48px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: var(--color-fog);
+  cursor: pointer;
+  transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+  touch-action: manipulation;
+}
+
+.calendar-day:hover:not(:disabled),
+.calendar-day-today {
+  border-color: var(--color-line);
+  color: var(--color-chalk);
+}
+
+.calendar-day-selected {
+  border-color: var(--color-volt);
+  background: color-mix(in srgb, var(--color-volt) 12%, transparent);
+  color: var(--color-volt);
+}
+
+.calendar-day-saved {
+  animation: calendar-land 600ms ease-out;
+}
+
+.calendar-day:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.calendar-choice,
+.calendar-mood {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+  color: var(--color-fog);
+  cursor: pointer;
+  transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease;
+}
+
+.calendar-choice-active {
+  border-color: var(--color-volt);
+  background: color-mix(in srgb, var(--color-volt) 12%, transparent);
+  color: var(--color-chalk);
+}
+
+.calendar-day:focus-visible,
+.calendar-nav:focus-visible,
+.calendar-choice:focus-visible,
+.calendar-mood:focus-visible {
+  outline: 2px solid var(--color-volt);
+  outline-offset: 2px;
+}
+
+@keyframes calendar-land {
+  50% { transform: scale(1.08); background: color-mix(in srgb, var(--color-volt) 25%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calendar-day,
+  .calendar-nav,
+  .calendar-choice,
+  .calendar-mood {
+    transition: none;
+  }
+  .calendar-day-saved { animation: none; }
+}
+
+.logout-dialog::backdrop {
+  background: color-mix(in srgb, var(--color-ink) 75%, transparent);
+}
+
+.logout-dialog .btn:focus-visible {
+  outline: 2px solid var(--color-volt);
+  outline-offset: 3px;
+}
+
+html:has(.logout-dialog[open]) {
+  overflow-y: hidden;
+  overflow-x: clip;
+}
+
+.big-screen {
+  container: big-screen / size;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+.big-screen.force-landscape-cw {
+  position: fixed;
+  top: 0;
+  left: 100dvw;
+  width: 100dvh;
+  height: 100dvw;
+  min-height: 0;
+  transform: rotate(90deg);
+  transform-origin: top left;
+  padding: env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px) env(safe-area-inset-top, 0px);
+}
+
+.big-screen-header {
+  display: grid;
+  grid-template-columns: minmax(44px, 1fr) minmax(0, 2fr) minmax(44px, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+}
+
+.big-screen-header > a {
+  justify-self: start;
+}
+
+.big-screen-header > button {
+  justify-self: end;
+}
+
+.big-screen-header-actions {
+  justify-self: end;
+}
+
+.big-screen-header .chip,
+.big-screen-footer .btn,
+.big-screen-agreement-view .btn,
+.big-screen-rotate-prompt .btn {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  touch-action: manipulation;
+}
+
+.big-screen-header h1 {
+  font-size: clamp(14px, 2cqw, 20px);
+}
+
+.big-screen-match-status {
+  flex-shrink: 0;
+  gap: 4px 8px;
+  padding: 2px 12px 4px;
+}
+
+.big-screen-winner > div {
+  max-width: 100%;
+  padding: 2px 16px;
+}
+
+.big-screen-winner p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.big-screen-deuce {
+  flex-shrink: 0;
+  padding-bottom: 2px;
+}
+
+/* The score container, not the physical phone viewport, owns score sizing.
+   This also works when the whole screen is rotated with a CSS transform. */
+.big-screen-main {
+  container: scoreboard / size;
+  isolation: isolate;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 12px;
+}
+
+.big-screen-score-grid {
+  height: 100%;
+  gap: clamp(4px, 2cqw, 24px);
+}
+
+.big-screen-side {
+  height: 100%;
+  min-height: 0;
+  padding: 4px clamp(4px, 1cqw, 16px);
+}
+
+.big-screen-player-name {
+  font-size: clamp(14px, 3cqw, 28px);
+  line-height: 1.25;
+}
+
+.big-screen-serving {
+  padding: 4px 8px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.big-screen-game-dots {
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.big-screen-game-dots > span {
+  width: clamp(8px, 3cqw, 32px);
+  height: 6px;
+  flex-shrink: 1;
+}
+
+.big-screen .score-display {
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+  font-size: clamp(2rem, min(20vw, 24vh), 15rem);
+  font-size: clamp(2rem, min(20cqw, 50cqh), 15rem);
+  touch-action: manipulation;
+}
+
+.big-screen-side-status {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.big-screen-side-status > span {
+  padding: 2px 8px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.big-screen-game-summary {
+  max-width: clamp(60px, 15cqw, 160px);
+  max-height: 100%;
+  gap: 4px;
+  overflow: auto;
+}
+
+.big-screen-game-summary > .stat-num {
+  font-size: clamp(24px, 6cqw, 48px);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 待机：二维码 + 开球提示，把电视最抓眼球的几秒用起来 */
+.big-screen-idle {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 4cqw, 64px);
+  padding: clamp(8px, 2cqw, 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.big-screen-idle-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(4px, 1.2cqh, 16px);
+  text-align: center;
+}
+
+.big-screen-idle-title {
+  font-size: clamp(24px, 5.2cqw, 64px);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.big-screen-idle-meta {
+  font-size: clamp(11px, 1.6cqw, 16px);
+  color: var(--color-fog);
+}
+
+.big-screen-idle-qr {
+  width: clamp(112px, 16cqw, 220px);
+  flex-shrink: 0;
+  text-align: center;
+}
+
+/* 结束：彩带 + 本场战报 */
+.big-screen-report {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(4px, 1.4cqh, 16px);
+  padding: clamp(4px, 1.5cqw, 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  text-align: center;
+}
+
+.big-screen-report-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(2px, 0.6cqh, 8px);
+}
+
+.big-screen-report-head h2 {
+  font-size: clamp(18px, 3.4cqw, 40px);
+  font-weight: 900;
+  letter-spacing: -0.03em;
+}
+
+.big-screen-report-gamescore {
+  font-size: clamp(24px, 5cqw, 56px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-screen-report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  font-size: clamp(10px, 1.4cqw, 14px);
+  color: var(--color-fog);
+}
+
+.big-screen-report-stats {
+  display: grid;
+  width: 100%;
+  max-width: 900px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(4px, 0.8cqw, 12px);
+}
+
+.big-screen-report-stat {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--color-court-900) 70%, transparent);
+  padding: clamp(4px, 0.8cqw, 12px);
+}
+
+.big-screen-report-stat dt {
+  font-size: clamp(9px, 1.1cqw, 12px);
+  color: var(--color-fog);
+}
+
+.big-screen-report-stat dd {
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(14px, 2cqw, 24px);
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-screen-report-stat p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(9px, 1cqw, 11px);
+  color: color-mix(in srgb, var(--color-fog) 60%, transparent);
+}
+
+.big-screen-report-games {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+}
+
+.big-screen-report-game {
+  border: 1px solid color-mix(in srgb, var(--color-line) 70%, transparent);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: clamp(9px, 1.1cqw, 12px);
+  color: var(--color-fog);
+  font-variant-numeric: tabular-nums;
+}
+
+.big-screen-idle[hidden],
+.big-screen-report[hidden] {
+  display: none;
+}
+
+@container scoreboard (max-width: 640px) {
+  .big-screen-idle {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .big-screen-idle-title {
+    font-size: clamp(22px, 7cqw, 40px);
+  }
+  .big-screen-idle-qr {
+    width: clamp(96px, 26vw, 140px);
+  }
+  .big-screen-report-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container scoreboard (max-height: 420px) {
+  .big-screen-report {
+    justify-content: flex-start;
+    gap: 4px;
+  }
+}
+
+.confetti-piece {
+  position: absolute;
+  top: -10%;
+  display: block;
+  border-radius: 2px;
+  opacity: 0;
+  animation-name: confetti-fall;
+  animation-timing-function: cubic-bezier(0.2, 0.7, 0.35, 1);
+  animation-fill-mode: forwards;
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translate3d(0, -12vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(24px, 112vh, 0) rotate(720deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confetti {
+    display: none;
+  }
+}
+
+.big-screen-controls {
+  padding: 4px 12px;
+}
+.big-screen-controls .btn {
+  min-width: 48px;
+  height: 48px;
+  padding: 4px 12px;
+  touch-action: manipulation;
+}
+
+.big-screen-card-group {
+  padding: 1px 2px 1px 8px;
+}
+
+.big-screen-card-group button {
+  min-width: 44px;
+  max-width: 64px;
+  min-height: 44px;
+  padding: 4px 8px;
+  font-size: 12px;
+  touch-action: manipulation;
+}
+
+.big-screen-footer {
+  min-height: 45px;
+  padding: 0 12px;
+}
+
+.big-screen-footer > div {
+  min-height: 44px;
+  gap: 8px;
+}
+
+.big-screen-footer .btn {
+  max-width: 55%;
+  padding: 4px 12px;
+}
+
+.big-screen-agreement-view {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.big-screen-score-grid[hidden],
+.big-screen-agreement-view[hidden] {
+  display: none;
+}
+
+@container big-screen (max-height: 560px) {
+  .big-screen-created,
+  .big-screen-swipe-hint {
+    display: none;
+  }
+}
+
+@container scoreboard (max-height: 180px) {
+  .big-screen-player { gap: 4px; }
+  .big-screen-player-name { font-size: 14px; }
+  .big-screen-side-status { min-height: 0; margin-top: 2px; }
+  .big-screen-point-hint,
+  .big-screen-divider,
+  .big-screen-history { display: none; }
+}
+
+@container scoreboard (max-height: 110px) {
+  .big-screen-game-dots { display: none; }
+  .big-screen .score-display { font-size: clamp(2rem, 45cqh, 3rem); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .big-screen .animate-pop,
+  .big-screen .animate-rise { animation: none; }
+  .big-screen button { transition: none; }
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(1.14);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes rise {
+  0% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes pulse-live {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.animate-pop {
+  animation: pop 0.35s cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+.animate-rise {
+  animation: rise 0.4s ease-out both;
+}
+
+.live-dot {
+  animation: pulse-live 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop,
+  .animate-rise,
+  .live-dot {
+    animation: none;
+  }
+}
+
+/* Soft page exit feedback during navigation - opacity only, zero layout or text jitter */
+body.is-navigating #main-content {
+  opacity: 0.6;
+  transition-property: opacity;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes page-enter-smooth {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-transition-root {
+  animation: page-enter-smooth 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+  backface-visibility: hidden;
+  transform: translateZ(0);
+}
+
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-group(site-header),
+::view-transition-group(site-bottom-nav) {
+  animation: none;
+  z-index: 50;
+}
+
+::view-transition-old(site-header),
+::view-transition-old(site-bottom-nav),
+::view-transition-new(site-header),
+::view-transition-new(site-bottom-nav) {
+  animation: none;
+}
+
+::view-transition-old(root) {
+  animation: 100ms ease-out both vt-fade-out;
+}
+
+::view-transition-new(root) {
+  animation: 180ms ease-out both vt-fade-in;
+}
+
+@keyframes vt-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.is-navigating #main-content {
+    opacity: 1 !important;
+    transition: none !important;
+  }
+  .page-transition-root,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* ── 交互质感层 ─────────────────────────────────────────────
+   只增强可点击元素，静态容器保持原样；触屏设备不启用 hover 位移。 */
+@media (hover: hover) and (pointer: fine) {
+  a.panel:hover,
+  button.panel:hover,
+  .panel-interactive:hover {
+    border-color: color-mix(in srgb, var(--color-volt) 42%, var(--color-line));
+    box-shadow: var(--shadow-card),
+      0 16px 34px -18px color-mix(in srgb, var(--color-volt) 40%, transparent);
+    transform: translateY(-3px);
+  }
+
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  a.chip:hover,
+  button.chip:hover {
+    border-color: color-mix(in srgb, var(--color-volt) 35%, var(--color-line));
+    color: var(--color-chalk);
+  }
+}
+
+/* 按压反馈优先于悬停位移 */
+a.panel:active,
+.btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* 列表卡片依次浮现。用 backwards 而非 both，
+   动画结束后不残留 transform，才不会盖掉上面的 hover 位移。 */
+.stagger > * {
+  animation: stagger-rise 480ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.stagger > *:nth-child(1) { animation-delay: 100ms; }
+.stagger > *:nth-child(2) { animation-delay: 160ms; }
+.stagger > *:nth-child(3) { animation-delay: 220ms; }
+.stagger > *:nth-child(4) { animation-delay: 280ms; }
+.stagger > *:nth-child(5) { animation-delay: 340ms; }
+.stagger > *:nth-child(6) { animation-delay: 400ms; }
+.stagger > *:nth-child(n + 7) { animation-delay: 460ms; }
+
+@keyframes stagger-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 标题的柔光：只加光晕，不改文字颜色，浅色主题的对比度不受影响 */
+.hero-accent {
+  text-shadow: 0 0 34px color-mix(in srgb, var(--color-volt) 38%, transparent);
+}
+
+/* 首页记分牌预览背后的场灯，以及 CTA 区的边缘光 */
+.hero-preview-glow {
+  position: relative;
+  isolation: isolate;
+}
+
+.hero-preview-glow::before,
+.surface-glow::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-volt) 13%, transparent), transparent 66%);
+}
+
+.hero-preview-glow::before {
+  inset: -14% -8%;
+  z-index: -1;
+  filter: blur(20px);
+}
+
+.surface-glow::after {
+  top: -70%;
+  right: -12%;
+  width: 58%;
+  height: 240%;
+}
+
+/* 移动端底部导航：当前页的图标上方点一颗小灯 */
+.bottom-nav-active {
+  position: relative;
+}
+
+.bottom-nav-active::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--color-volt);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-volt) 70%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stagger > * {
+    animation: none;
+  }
+  .btn-primary::after {
+    display: none;
+  }
+  .panel,
+  .chip,
+  .field {
+    transition: none;
+  }
+  a.panel:hover,
+  button.panel:hover,
+  .panel-interactive:hover,
+  .btn:hover:not(:disabled) {
+    transform: none;
+  }
 }

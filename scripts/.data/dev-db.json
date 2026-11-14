@@ -1,0 +1,7 @@
+{
+  "users": [
+    {"id": "dev-user-1", "email": null, "name": "测试球友", "isGuest": true, "passwordHash": null, "createdAt": "2025-01-01T00:00:00.000Z"},
+    {"id": "dev-user-2", "email": null, "name": "另一个球友", "isGuest": true, "passwordHash": null, "createdAt": "2025-01-01T00:00:00.000Z"}
+  ],
+  "boards": []
+}

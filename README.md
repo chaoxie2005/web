@@ -366,6 +366,33 @@ ADMIN_EMAILS=boss@example.com,helper@example.com
 > 改完 `.env.local` **必须重启服务**：`sudo bash deploy.sh restart`（Next.js 只在启动时读环境变量）。
 > 浏览器能打开网页 ≠ 服务器能连 465/587：一个是入站 HTTPS，一个是出站 SMTP，互不相干。
 
+**关于 `ECONNREFUSED`**：这是「主动拒绝」，通常表示沙箱 / 云厂商用防火墙显式拦了出站 SMTP 端口，
+不是密码错也不是网络慢。跑一次增强自检，会打印 DNS 解析、代理变量、443 基线、465/587/25 探测结果，
+并自动挑一个通的端口测登录：
+
+```bash
+npm run mail:check
+```
+
+如果自检显示 **「IPv4 通 / IPv6 被拒」**，那是最走运的情况：`smtp.qq.com` 有 AAAA 记录，
+沙箱分配了 IPv6 但不放行，Node 优先连 IPv6 就直接 `ECONNREFUSED` 且不回退。
+在 `.env.local` 加 `SMTP_FORCE_IPV4=1`、重启后再自检即可，不用换邮件服务。
+
+如果环境里检测到 `HTTP_PROXY` / `HTTPS_PROXY`，也可试着让邮件走代理隧道：在 `.env.local` 加
+`SMTP_PROXY=http://代理地址:端口`，重启后再自检（nodemailer 会用 HTTP CONNECT 建隧道）。
+
+### 出站 SMTP 被彻底封死时
+
+有些沙箱只放行 80/443，465 / 587 / 25 全被拒绝，这时在本环境里邮箱验证码就是发不出去，二选一：
+
+| 方案 | 说明 |
+| --- | --- |
+| 先把账号建起来用（推荐） | `npm run admin:create -- --email=你的邮箱@qq.com --name=名字`，直接写 MySQL 建管理员，随机密码只打印一次；到 `/login` 用邮箱+密码登录。不改应用的安全模型 |
+| 让注册长期可用 | 把 `lib/mailer.ts` 换成走 HTTPS 的邮件 API（腾讯云 SES / Resend 等）——443 是通的；需要另外申请密钥 |
+
+> `admin:create` 对已存在的同邮箱账号是「重置密码 + 设为管理员」，不会重复建号；
+> 也可加 `--password=自定义密码`。别把生成的密码贴到聊天 / 日志里。
+
 ## 部署（Windows 本机一键启动）
 
 适合在自己电脑上试用 / 局域网分享。前置条件：Node.js ≥ 20.9、一台可原生 TCP 直连的 MySQL 8。
@@ -478,6 +505,7 @@ web/
 ├─ scripts/
 │  ├─ db-init.mjs               # 一键建库建表 / 连通性检查
 │  ├─ check-smtp.mjs            # 邮件配置自检（端口 / 登录 / 发信）
+│  ├─ create-admin.mjs          # 无邮件时命令行建管理员账号
 │  └─ backfill-ip-text.cjs      # 历史 IP 属地回填
 ├─ deploy.sh                    # Linux 一键部署 + systemd
 ├─ 启动.bat / 开发模式.bat       # Windows 一键启动 / 开发模式

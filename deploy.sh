@@ -135,11 +135,18 @@ do_status() {
 }
 
 do_logs() {
-  if [ -f "$SERVICE" ] && is_root; then
-    exec journalctl -u "$APP_NAME" -f
-  else
+  # 只要有 systemd 单元就用 journalctl（普通用户一般也能读），不要因为非 root 就去 tail 一个不存在的文件
+  if [ -f "$SERVICE" ]; then
+    exec journalctl -u "$APP_NAME" -n 100 -f --no-pager
+  fi
+  if [ -f "$LOG_FILE" ]; then
     exec tail -n 100 -f "$LOG_FILE"
   fi
+  warn "既没有 ${SERVICE}，也没有 ${LOG_FILE}。"
+  warn "服务可能是在另一个终端直接 npm start / npm run dev 跑的，请切到那个窗口看输出。"
+  warn "也可试：sudo journalctl -u ${APP_NAME} -n 80 --no-pager"
+  warn "查进程：ps aux | grep -E 'next|node'"
+  exit 1
 }
 
 do_uninstall() {

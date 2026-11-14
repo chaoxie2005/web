@@ -1,6 +1,14 @@
+import dns from "node:dns";
 import nodemailer from "nodemailer";
 
 const DEFAULT_USER = "2104711366@qq.com";
+
+// 有些沙箱分配了 IPv6 地址、但 IPv6 出站被拒；smtp.qq.com 又有 AAAA 记录，
+// Node 若优先连 IPv6 就会立刻 ECONNREFUSED 且不一定回退 IPv4。
+// 显式设置 SMTP_FORCE_IPV4=1 可强制优先 IPv4（先用 npm run mail:check 确认 IPv4 确实通）。
+if (process.env.SMTP_FORCE_IPV4 === "1" || process.env.SMTP_FORCE_IPV4 === "true") {
+  dns.setDefaultResultOrder("ipv4first");
+}
 
 export function mailConfigured(): boolean {
   return Boolean(process.env.SMTP_PASS);
@@ -13,6 +21,7 @@ type SmtpSettings = {
   port: number;
   user: string;
   from: string;
+  proxy?: string;
 };
 
 function settings(): SmtpSettings {
@@ -22,6 +31,8 @@ function settings(): SmtpSettings {
     port: Number(process.env.SMTP_PORT || 465),
     user,
     from: process.env.SMTP_FROM || `羽球局 <${user}>`,
+    // 有些沙箱规定所有外网流量必须走 HTTP 代理；显式设置后 nodemailer 用 CONNECT 建隧道
+    proxy: process.env.SMTP_PROXY?.trim() || undefined,
   };
 }
 
@@ -84,6 +95,7 @@ export async function sendVerificationMail(
     port: cfg.port,
     secure: cfg.port === 465,
     auth: { user: cfg.user, pass },
+    ...(cfg.proxy ? { proxy: cfg.proxy } : {}),
     // 保持比常见 HTTPS 网关的请求超时更短：出站端口被静默丢包时，
     // 要让后端先把可读错误返回给页面，而不是等网关超时后丢一个 HTML 502。
     connectionTimeout: 10_000,

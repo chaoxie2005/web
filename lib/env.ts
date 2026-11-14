@@ -1,12 +1,16 @@
-export function supabaseUrl(): string {
-  return process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+import { mysqlConfig } from "@/lib/mysql";
+
+/** 是否显式配置了 MySQL 连接（不配置时应用回落到 localhost:3306/badminton）。 */
+export function mysqlConfigured(): boolean {
+  return Boolean(
+    process.env.MYSQL_URL ||
+      process.env.MYSQL_HOST ||
+      process.env.DATABASE_URL,
+  );
 }
 
-export function supabaseAnonKey(): string {
-  return process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-}
-
-/** 有 Supabase 环境变量就走线上库，否则用本地 SQLite 库 */
-export function supabaseConfigured(): boolean {
-  return Boolean(supabaseUrl() && supabaseAnonKey());
+/** 脱敏后的连接摘要，用于日志与部署诊断。 */
+export function mysqlSummary(): string {
+  const config = mysqlConfig();
+  return `${config.user}@${config.host}:${config.port}/${config.database}`;
 }

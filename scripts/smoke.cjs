@@ -1,3 +1,6 @@
+// ⚠️ 遗留脚本：基于旧 SQLite 单机版（lib/dev-store.ts + node:sqlite），
+// 迁移到 MySQL 后暂不可用。当前校验请用：npm run typecheck / db:check / build。
+// 待改写为「启动临时 MySQL 测试库 + 异步断言」后再启用 npm run smoke。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");

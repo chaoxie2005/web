@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { getDb, withLock, type MysqlDb } from "@/lib/mysql";
+export { getDb, withLock } from "@/lib/mysql";
 
 import { AppError } from "@/lib/errors";
 import { normalizeAgreementText, normalizeRestSeconds } from "@/lib/scoring";
@@ -49,14 +48,6 @@ export type EmailCodeEntry = {
   sentCount: number;
 };
 
-const DB_PATH = process.env.SQLITE_PATH
-  ? path.resolve(process.env.SQLITE_PATH)
-  : path.join(process.cwd(), ".data", "badminton.db");
-
-const JSON_PATH = process.env.DEV_DB_PATH
-  ? path.resolve(process.env.DEV_DB_PATH)
-  : path.join(process.cwd(), ".data", "dev-db.json");
-
 type UserRow = {
   id: string;
   email: string | null;
@@ -86,451 +77,6 @@ type BoardRow = {
   created_at: string;
   updated_at: string;
 };
-
-type SqlGlobal = typeof globalThis & {
-  __bdSqliteDb?: DatabaseSync;
-};
-
-let queue: Promise<unknown> = Promise.resolve();
-
-export function withLock<T>(job: () => T | Promise<T>): Promise<T> {
-  const run = queue.then(job, job);
-  queue = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
-export function getDb(): DatabaseSync {
-  const globalStore = globalThis as SqlGlobal;
-  if (globalStore.__bdSqliteDb) return globalStore.__bdSqliteDb;
-
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-    PRAGMA foreign_keys = ON;
-
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      email TEXT,
-      name TEXT NOT NULL,
-      is_guest INTEGER NOT NULL DEFAULT 0,
-      is_admin INTEGER NOT NULL DEFAULT 0,
-      password_hash TEXT,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE UNIQUE INDEX IF NOT EXISTS users_email_idx
-      ON users (lower(email))
-      WHERE email IS NOT NULL;
-
-    CREATE TABLE IF NOT EXISTS boards (
-      id TEXT PRIMARY KEY,
-      owner_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      creator_name TEXT NOT NULL DEFAULT '',
-      player_a TEXT NOT NULL,
-      player_b TEXT NOT NULL,
-      target_score INTEGER NOT NULL,
-      best_of INTEGER NOT NULL,
-      first_server TEXT NOT NULL,
-      require_confirm INTEGER NOT NULL DEFAULT 1,
-      rest_seconds INTEGER NOT NULL DEFAULT 120 CHECK(rest_seconds BETWEEN 0 AND 600),
-      winner_reward TEXT NOT NULL DEFAULT '' CHECK(length(winner_reward) <= 100),
-      loser_penalty TEXT NOT NULL DEFAULT '' CHECK(length(loser_penalty) <= 100),
-      archived_at TEXT,
-      events TEXT NOT NULL DEFAULT '[]',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS boards_owner_updated_idx
-      ON boards (owner_id, updated_at DESC);
-
-    CREATE INDEX IF NOT EXISTS boards_owner_archived_idx
-      ON boards (owner_id, archived_at DESC);
-
-    CREATE TABLE IF NOT EXISTS vision_sessions (
-      id TEXT PRIMARY KEY,
-      board_id TEXT NOT NULL REFERENCES boards (id) ON DELETE CASCADE,
-      owner_id TEXT NOT NULL,
-      invite_token TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL CHECK(status IN ('active', 'closed')),
-      created_at TEXT NOT NULL
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS vision_sessions_active_board_idx
-      ON vision_sessions (board_id) WHERE status = 'active';
-    CREATE TABLE IF NOT EXISTS vision_cameras (
-      id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL REFERENCES vision_sessions (id) ON DELETE CASCADE,
-      name TEXT NOT NULL,
-      token TEXT NOT NULL UNIQUE,
-      last_seen_at TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS vision_cameras_session_idx ON vision_cameras (session_id);
-    CREATE TABLE IF NOT EXISTS vision_reviews (
-      id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL REFERENCES vision_sessions (id) ON DELETE CASCADE,
-      requested_at TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('collecting', 'ready', 'decided')),
-      decision TEXT CHECK(decision IN ('A', 'B', 'unknown')),
-      deciding_at TEXT
-    );
-    CREATE INDEX IF NOT EXISTS vision_reviews_session_idx ON vision_reviews (session_id, requested_at DESC);
-    CREATE TABLE IF NOT EXISTS vision_clips (
-      id TEXT PRIMARY KEY,
-      review_id TEXT NOT NULL REFERENCES vision_reviews (id) ON DELETE CASCADE,
-      camera_id TEXT NOT NULL REFERENCES vision_cameras (id) ON DELETE CASCADE,
-      part INTEGER NOT NULL CHECK(part IN (0, 1)),
-      storage_key TEXT NOT NULL UNIQUE,
-      mime_type TEXT NOT NULL CHECK(mime_type IN ('video/webm', 'video/mp4')),
-      size_bytes INTEGER NOT NULL,
-      recorded_at TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      UNIQUE(review_id, camera_id, part)
-    );
-
-    CREATE TABLE IF NOT EXISTS play_sessions (
-      id TEXT PRIMARY KEY,
-      owner_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-      played_on TEXT NOT NULL,
-      duration_minutes INTEGER NOT NULL CHECK(duration_minutes BETWEEN 1 AND 480),
-      mood TEXT NOT NULL CHECK(mood IN ('great', 'good', 'okay', 'tired')),
-      note TEXT NOT NULL DEFAULT '' CHECK(length(note) <= 100),
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      UNIQUE (owner_id, played_on)
-    );
-    CREATE INDEX IF NOT EXISTS play_sessions_owner_date_idx
-      ON play_sessions (owner_id, played_on DESC);
-
-    CREATE TABLE IF NOT EXISTS app_meta (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS email_codes (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS threads (
-      id TEXT PRIMARY KEY,
-      author_id TEXT NOT NULL,
-      author_name TEXT NOT NULL,
-      title TEXT NOT NULL,
-      content TEXT NOT NULL,
-      like_count INTEGER NOT NULL DEFAULT 0,
-      liked_by TEXT NOT NULL DEFAULT '[]',
-      ip_location TEXT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS threads_created_idx
-      ON threads (created_at DESC);
-
-    CREATE TABLE IF NOT EXISTS comments (
-      id TEXT PRIMARY KEY,
-      thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
-      author_id TEXT NOT NULL,
-      author_name TEXT NOT NULL,
-      parent_id TEXT,
-      reply_to_id TEXT,
-      reply_to_author_name TEXT,
-      content TEXT NOT NULL,
-      like_count INTEGER NOT NULL DEFAULT 0,
-      liked_by TEXT NOT NULL DEFAULT '[]',
-      ip_location TEXT,
-      created_at TEXT NOT NULL,
-      edited_at TEXT
-    );
-
-    -- 评论举报：同一用户对同一评论只保留一条，避免刷举报。
-    -- 不挂外键：评论被删除后仍保留处理记录，列表里标记「评论已删除」。
-    CREATE TABLE IF NOT EXISTS comment_reports (
-      id TEXT PRIMARY KEY,
-      comment_id TEXT NOT NULL,
-      thread_id TEXT NOT NULL,
-      reporter_id TEXT NOT NULL,
-      reporter_name TEXT NOT NULL,
-      reason TEXT NOT NULL,
-      detail TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'resolved', 'dismissed')),
-      created_at TEXT NOT NULL,
-      handled_at TEXT,
-      handled_by TEXT,
-      UNIQUE (comment_id, reporter_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS meetup_posts (
-      thread_id TEXT PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
-      start_at TEXT NOT NULL,
-      venue TEXT NOT NULL CHECK(length(venue) BETWEEN 1 AND 100),
-      game_type TEXT NOT NULL CHECK(game_type IN ('singles', 'doubles')),
-      skill_level TEXT NOT NULL CHECK(skill_level IN ('不限', '入门', '中级', '进阶')),
-      spots_total INTEGER NOT NULL CHECK(spots_total BETWEEN 1 AND 30),
-      joined_count INTEGER NOT NULL DEFAULT 0 CHECK(joined_count >= 0 AND joined_count <= spots_total),
-      fee_note TEXT NOT NULL DEFAULT '' CHECK(length(fee_note) <= 100),
-      is_closed INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS meetup_signups (
-      thread_id TEXT NOT NULL REFERENCES meetup_posts (thread_id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-      joined_at TEXT NOT NULL,
-      PRIMARY KEY (thread_id, user_id)
-    );
-    CREATE INDEX IF NOT EXISTS meetup_signups_user_idx ON meetup_signups (user_id);
-    CREATE TRIGGER IF NOT EXISTS meetup_signups_count_add
-      AFTER INSERT ON meetup_signups BEGIN
-        UPDATE meetup_posts SET joined_count = joined_count + 1 WHERE thread_id = NEW.thread_id;
-      END;
-    CREATE TRIGGER IF NOT EXISTS meetup_signups_count_remove
-      AFTER DELETE ON meetup_signups BEGIN
-        UPDATE meetup_posts SET joined_count = joined_count - 1 WHERE thread_id = OLD.thread_id;
-      END;
-
-    CREATE TABLE IF NOT EXISTS thread_ip_records (
-      thread_id TEXT PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
-      ip TEXT NOT NULL,
-      -- 与 ip 内容相同的 UTF-8 文本，便于直接展示/导出（SQLite TEXT 天然按 UTF-8 存储）。
-      ip_text TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS comment_ip_records (
-      comment_id TEXT PRIMARY KEY REFERENCES comments (id) ON DELETE CASCADE,
-      ip TEXT NOT NULL,
-      ip_text TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS forum_attachments (
-      id TEXT PRIMARY KEY,
-      author_id TEXT NOT NULL,
-      thread_id TEXT REFERENCES threads (id) ON DELETE CASCADE,
-      comment_id TEXT REFERENCES comments (id) ON DELETE CASCADE,
-      storage_provider TEXT NOT NULL CHECK (storage_provider IN ('local', 'supabase')),
-      storage_key TEXT NOT NULL,
-      thumb_key TEXT NOT NULL,
-      mime_type TEXT NOT NULL,
-      size_bytes INTEGER NOT NULL,
-      width INTEGER NOT NULL,
-      height INTEGER NOT NULL,
-      thumb_width INTEGER NOT NULL,
-      thumb_height INTEGER NOT NULL,
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      CHECK (NOT (thread_id IS NOT NULL AND comment_id IS NOT NULL)),
-      UNIQUE (storage_provider, storage_key)
-    );
-
-    CREATE INDEX IF NOT EXISTS comments_thread_idx
-      ON comments (thread_id, created_at ASC);
-    CREATE INDEX IF NOT EXISTS thread_ip_records_created_idx
-      ON thread_ip_records (created_at);
-    CREATE INDEX IF NOT EXISTS comment_ip_records_created_idx
-      ON comment_ip_records (created_at);
-    CREATE INDEX IF NOT EXISTS forum_attachments_thread_idx
-      ON forum_attachments (thread_id, sort_order);
-    CREATE INDEX IF NOT EXISTS forum_attachments_comment_idx
-      ON forum_attachments (comment_id, sort_order);
-    CREATE INDEX IF NOT EXISTS forum_attachments_staged_idx
-      ON forum_attachments (author_id, created_at);
-    CREATE INDEX IF NOT EXISTS comment_reports_status_idx
-      ON comment_reports (status, created_at DESC);
-  `);
-
-  // 增量迁移旧 SQLite，跨进程串行检查，避免同时启动时重复加列。
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const visionReviewColumns = new Set(db.prepare("PRAGMA table_info(vision_reviews)").all().map((column) => column.name));
-    if (!visionReviewColumns.has("deciding_at")) {
-      db.exec("ALTER TABLE vision_reviews ADD COLUMN deciding_at TEXT");
-    }
-    const columns = new Set(db.prepare("PRAGMA table_info(boards)").all().map((column) => column.name));
-    if (!columns.has("winner_reward")) {
-      db.exec("ALTER TABLE boards ADD COLUMN winner_reward TEXT NOT NULL DEFAULT '' CHECK(length(winner_reward) <= 100)");
-    }
-    if (!columns.has("loser_penalty")) {
-      db.exec("ALTER TABLE boards ADD COLUMN loser_penalty TEXT NOT NULL DEFAULT '' CHECK(length(loser_penalty) <= 100)");
-    }
-    if (!columns.has("creator_name")) {
-      db.exec("ALTER TABLE boards ADD COLUMN creator_name TEXT NOT NULL DEFAULT ''");
-    }
-    if (!columns.has("rest_seconds")) {
-      db.exec(
-        "ALTER TABLE boards ADD COLUMN rest_seconds INTEGER NOT NULL DEFAULT 120 CHECK(rest_seconds BETWEEN 0 AND 600)",
-      );
-    }
-    const threadColumns = new Set(
-      db.prepare("PRAGMA table_info(threads)").all().map((column) => column.name),
-    );
-    if (!threadColumns.has("ip_location")) {
-      db.exec("ALTER TABLE threads ADD COLUMN ip_location TEXT");
-    }
-    const commentColumns = new Set(
-      db.prepare("PRAGMA table_info(comments)").all().map((column) => column.name),
-    );
-    if (!commentColumns.has("ip_location")) {
-      db.exec("ALTER TABLE comments ADD COLUMN ip_location TEXT");
-    }
-    if (!commentColumns.has("reply_to_id")) {
-      db.exec("ALTER TABLE comments ADD COLUMN reply_to_id TEXT");
-    }
-    if (!commentColumns.has("reply_to_author_name")) {
-      db.exec("ALTER TABLE comments ADD COLUMN reply_to_author_name TEXT");
-    }
-    if (!commentColumns.has("edited_at")) {
-      db.exec("ALTER TABLE comments ADD COLUMN edited_at TEXT");
-    }
-    const userColumns = new Set(
-      db.prepare("PRAGMA table_info(users)").all().map((column) => column.name),
-    );
-    if (!userColumns.has("is_admin")) {
-      db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
-    }
-    const threadIpColumns = new Set(
-      db
-        .prepare("PRAGMA table_info(thread_ip_records)")
-        .all()
-        .map((column) => column.name),
-    );
-    if (!threadIpColumns.has("ip_text")) {
-      db.exec(
-        "ALTER TABLE thread_ip_records ADD COLUMN ip_text TEXT NOT NULL DEFAULT ''",
-      );
-    }
-    const commentIpColumns = new Set(
-      db
-        .prepare("PRAGMA table_info(comment_ip_records)")
-        .all()
-        .map((column) => column.name),
-    );
-    if (!commentIpColumns.has("ip_text")) {
-      db.exec(
-        "ALTER TABLE comment_ip_records ADD COLUMN ip_text TEXT NOT NULL DEFAULT ''",
-      );
-    }
-    // 旧版本 ip_text 存的是 IP 副本；现在改为详细归属地，先清掉旧副本。
-    db.exec(
-      "UPDATE thread_ip_records SET ip_text = '' WHERE ip_text = ip",
-    );
-    db.exec(
-      "UPDATE comment_ip_records SET ip_text = '' WHERE ip_text = ip",
-    );
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    db.close();
-    throw error;
-  }
-  migrateJson(db);
-  // 老记分牌（含从 JSON 导入的）没有创建者昵称时，按 owner_id 回填。
-  db.exec(
-    `UPDATE boards
-     SET creator_name = COALESCE(
-       (SELECT name FROM users WHERE users.id = boards.owner_id), ''
-     )
-     WHERE creator_name = ''`,
-  );
-  globalStore.__bdSqliteDb = db;
-  return db;
-}
-
-/** 第一次启动时把旧的 .data/dev-db.json 导入 SQLite，之后不再读取 JSON。 */
-function migrateJson(db: DatabaseSync): void {
-  const migrated = db
-    .prepare("SELECT value FROM app_meta WHERE key = ?")
-    .get("json_migrated");
-  if (migrated) return;
-
-  let payload:
-    | {
-        users?: unknown;
-        boards?: unknown;
-      }
-    | null = null;
-
-  try {
-    payload = JSON.parse(fs.readFileSync(JSON_PATH, "utf8")) as {
-      users?: unknown;
-      boards?: unknown;
-    };
-  } catch {
-    payload = null;
-  }
-
-  const users = Array.isArray(payload?.users) ? payload.users : [];
-  const boards = Array.isArray(payload?.boards) ? payload.boards : [];
-
-  db.exec("BEGIN");
-  try {
-    const insertUser = db.prepare(`
-      INSERT OR IGNORE INTO users
-        (id, email, name, is_guest, password_hash, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    for (const raw of users) {
-      const user = raw as Partial<DevUser>;
-      if (!user.id || !user.name) continue;
-      insertUser.run(
-        String(user.id),
-        user.email ?? null,
-        String(user.name),
-        user.isGuest ? 1 : 0,
-        user.passwordHash ?? null,
-        String(user.createdAt ?? nowIso()),
-      );
-    }
-
-    const insertBoard = db.prepare(`
-      INSERT OR IGNORE INTO boards
-        (id, owner_id, name, player_a, player_b, target_score, best_of,
-         first_server, require_confirm, archived_at, events, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const raw of boards) {
-      const board = raw as Partial<BoardRecord>;
-      if (!board.id || !board.ownerId) continue;
-      insertBoard.run(
-        String(board.id),
-        String(board.ownerId),
-        String(board.name ?? "未命名比赛"),
-        String(board.playerA ?? "A 方"),
-        String(board.playerB ?? "B 方"),
-        Number(board.targetScore ?? 21),
-        Number(board.bestOf ?? 3),
-        board.firstServer === "B" ? "B" : "A",
-        board.requireConfirm === true ? 1 : 0,
-        board.archivedAt ?? null,
-        JSON.stringify(Array.isArray(board.events) ? board.events : []),
-        String(board.createdAt ?? nowIso()),
-        String(board.updatedAt ?? nowIso()),
-      );
-    }
-
-    db.prepare(
-      "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)",
-    ).run("json_migrated", nowIso());
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
 
 function toUser(row: UserRow): DevUser {
   return {
@@ -579,27 +125,31 @@ function toBoard(row: BoardRow): BoardRecord {
   };
 }
 
-function getBoardRow(id: string): BoardRow | null {
-  const row = getDb()
+async function getBoardRow(id: string): Promise<BoardRow | null> {
+  const row = await getDb()
     .prepare("SELECT * FROM boards WHERE id = ?")
     .get(id) as unknown as BoardRow | undefined;
   return row ?? null;
 }
 
-// 单实例内同步读写，校验验证码时不会在读与写之间让出执行权。
-export function devReadEmailCode(key: string): EmailCodeEntry | null {
-  const row = getDb().prepare("SELECT value FROM email_codes WHERE key = ?").get(key);
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+// withLock 串行执行，校验验证码时不会在读与写之间插入其它请求。
+export async function devReadEmailCode(key: string): Promise<EmailCodeEntry | null> {
+  const row = await getDb().prepare("SELECT `value` FROM email_codes WHERE `key` = ?").get(key);
   return row ? (JSON.parse(String(row.value)) as EmailCodeEntry) : null;
 }
 
-export function devSaveEmailCode(key: string, entry: EmailCodeEntry): void {
-  getDb()
-    .prepare("INSERT OR REPLACE INTO email_codes (key, value) VALUES (?, ?)")
+export async function devSaveEmailCode(key: string, entry: EmailCodeEntry): Promise<void> {
+  await getDb()
+    .prepare("REPLACE INTO email_codes (`key`, `value`) VALUES (?, ?)")
     .run(key, JSON.stringify(entry));
 }
 
-export function devDeleteEmailCode(key: string): void {
-  getDb().prepare("DELETE FROM email_codes WHERE key = ?").run(key);
+export async function devDeleteEmailCode(key: string): Promise<void> {
+  await getDb().prepare("DELETE FROM email_codes WHERE `key` = ?").run(key);
 }
 
 export function hashPassword(password: string): string {
@@ -621,8 +171,8 @@ function verifyPassword(password: string, stored: string | null): boolean {
 export async function devFindUserByEmail(
   email: string,
 ): Promise<DevUser | null> {
-  return withLock(() => {
-    const row = getDb()
+  return withLock(async () => {
+    const row = await getDb()
       .prepare("SELECT * FROM users WHERE lower(email) = lower(?)")
       .get(email) as unknown as UserRow | undefined;
     return row ? toUser(row) : null;
@@ -630,8 +180,8 @@ export async function devFindUserByEmail(
 }
 
 export async function devGetUser(id: string): Promise<PublicDevUser | null> {
-  return withLock(() => {
-    const row = getDb()
+  return withLock(async () => {
+    const row = await getDb()
       .prepare("SELECT * FROM users WHERE id = ?")
       .get(id) as unknown as UserRow | undefined;
     return row ? toPublicUser(row) : null;
@@ -640,11 +190,11 @@ export async function devGetUser(id: string): Promise<PublicDevUser | null> {
 
 /** 仅清理当前游客，账号和全部记分牌必须在同一事务中删除。 */
 export async function devDeleteGuestUser(id: string): Promise<void> {
-  const refs = await withLock(() => {
+  const refs = await withLock(async () => {
     const db = getDb();
-    db.exec("BEGIN IMMEDIATE");
+    await db.exec("BEGIN IMMEDIATE");
     try {
-      const user = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as
+      const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(id) as
         | UserRow
         | undefined;
       if (user && (user.is_guest !== 1 || user.email || user.password_hash)) {
@@ -653,18 +203,18 @@ export async function devDeleteGuestUser(id: string): Promise<void> {
       let pending: AttachmentStorageRef[] = [];
       let visionKeys: string[] = [];
       if (user) {
-        visionKeys = (db.prepare(`SELECT c.storage_key FROM vision_clips c
+        visionKeys = (await db.prepare(`SELECT c.storage_key FROM vision_clips c
           JOIN vision_reviews r ON r.id = c.review_id
           JOIN vision_sessions s ON s.id = r.session_id
           WHERE s.owner_id = ?`).all(id) as { storage_key: string }[]).map((row) => row.storage_key);
         const threadIds = (
-          db
+          await db
             .prepare("SELECT id FROM threads WHERE author_id = ?")
             .all(id) as unknown as Array<{ id: string }>
         ).map((row) => row.id);
         // 与下面的删除范围一致：自己的评论、自己帖子下的评论、自己评论的子楼。
         const commentIds = (
-          db
+          await db
             .prepare(
               `SELECT id FROM comments WHERE author_id = ?
                UNION
@@ -679,36 +229,36 @@ export async function devDeleteGuestUser(id: string): Promise<void> {
             .all(id, id, id) as unknown as Array<{ id: string }>
         ).map((row) => row.id);
         // 先收集图片存储信息，行随内容级联删除后仍然要清理文件本体。
-        pending = collectGuestAttachmentRefs(db, id, threadIds, commentIds);
+        pending = await collectGuestAttachmentRefs(db, id, threadIds, commentIds);
 
-        db.prepare("DELETE FROM boards WHERE owner_id = ?").run(id);
+        await db.prepare("DELETE FROM boards WHERE owner_id = ?").run(id);
         for (const threadId of threadIds) {
-          db.prepare("DELETE FROM comments WHERE thread_id = ?").run(threadId);
-          db.prepare("DELETE FROM threads WHERE id = ?").run(threadId);
+          await db.prepare("DELETE FROM comments WHERE thread_id = ?").run(threadId);
+          await db.prepare("DELETE FROM threads WHERE id = ?").run(threadId);
         }
         const guestCommentIds = (
-          db
+          await db
             .prepare("SELECT id FROM comments WHERE author_id = ?")
             .all(id) as unknown as Array<{ id: string }>
         ).map((row) => row.id);
         if (guestCommentIds.length > 0) {
           const placeholders = guestCommentIds.map(() => "?").join(", ");
-          db.prepare(
+          await db.prepare(
             `DELETE FROM comments WHERE parent_id IN (${placeholders})`,
           ).run(...guestCommentIds);
         }
-        db.prepare("DELETE FROM comments WHERE author_id = ?").run(id);
+        await db.prepare("DELETE FROM comments WHERE author_id = ?").run(id);
         // 暂存图片没有内容外键，游客删除时显式清理行；其余行随帖子/评论级联删除。
-        db.prepare(
+        await db.prepare(
           `DELETE FROM forum_attachments
            WHERE author_id = ? AND thread_id IS NULL AND comment_id IS NULL`,
         ).run(id);
-        db.prepare("DELETE FROM users WHERE id = ? AND is_guest = 1").run(id);
+        await db.prepare("DELETE FROM users WHERE id = ? AND is_guest = 1").run(id);
       }
-      db.exec("COMMIT");
+      await db.exec("COMMIT");
       return { images: pending, videos: visionKeys };
     } catch (error) {
-      db.exec("ROLLBACK");
+      await db.exec("ROLLBACK");
       throw error;
     }
   });
@@ -721,9 +271,9 @@ export async function devCreateEmailUser(
   password: string,
   name: string,
 ): Promise<PublicDevUser> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const existing = db
+    const existing = await db
       .prepare("SELECT id FROM users WHERE lower(email) = lower(?)")
       .get(email);
     if (existing) {
@@ -739,7 +289,7 @@ export async function devCreateEmailUser(
       password_hash: hashPassword(password),
       created_at: nowIso(),
     };
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (id, email, name, is_guest, password_hash, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
     ).run(
@@ -755,7 +305,7 @@ export async function devCreateEmailUser(
 }
 
 export async function devCreateGuestUser(): Promise<PublicDevUser> {
-  return withLock(() => {
+  return withLock(async () => {
     const row: UserRow = {
       id: crypto.randomUUID(),
       email: null,
@@ -765,7 +315,7 @@ export async function devCreateGuestUser(): Promise<PublicDevUser> {
       password_hash: null,
       created_at: nowIso(),
     };
-    getDb()
+    await getDb()
       .prepare(
         `INSERT INTO users (id, email, name, is_guest, password_hash, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
@@ -786,8 +336,8 @@ export async function devCheckPassword(
   email: string,
   password: string,
 ): Promise<PublicDevUser> {
-  return withLock(() => {
-    const row = getDb()
+  return withLock(async () => {
+    const row = await getDb()
       .prepare("SELECT * FROM users WHERE lower(email) = lower(?)")
       .get(email) as unknown as UserRow | undefined;
     if (!row || !verifyPassword(password, row.password_hash)) {
@@ -801,8 +351,8 @@ export async function devSetPassword(
   email: string,
   password: string,
 ): Promise<void> {
-  return withLock(() => {
-    const result = getDb()
+  return withLock(async () => {
+    const result = await getDb()
       .prepare(
         "UPDATE users SET password_hash = ? WHERE lower(email) = lower(?)",
       )
@@ -817,15 +367,15 @@ export async function devSetName(
   id: string,
   name: string,
 ): Promise<PublicDevUser> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const result = db
+    const result = await db
       .prepare("UPDATE users SET name = ? WHERE id = ?")
       .run(name, id);
     if (result.changes === 0) {
       throw new AppError("NOT_FOUND", "账号不存在");
     }
-    const row = db
+    const row = await db
       .prepare("SELECT * FROM users WHERE id = ?")
       .get(id) as unknown as UserRow;
     return toPublicUser(row);
@@ -836,8 +386,8 @@ export async function devSetName(
 export async function devListAdmins(): Promise<
   Array<{ email: string; name: string }>
 > {
-  return withLock(() => {
-    const rows = getDb()
+  return withLock(async () => {
+    const rows = await getDb()
       .prepare(
         `SELECT email, name FROM users
          WHERE is_admin = 1 AND email IS NOT NULL
@@ -853,8 +403,8 @@ export async function devSetUserAdmin(
   email: string,
   isAdmin: boolean,
 ): Promise<void> {
-  return withLock(() => {
-    const result = getDb()
+  return withLock(async () => {
+    const result = await getDb()
       .prepare(
         `UPDATE users SET is_admin = ?
          WHERE lower(email) = lower(?) AND is_guest = 0`,
@@ -867,8 +417,8 @@ export async function devSetUserAdmin(
 }
 
 export async function devListBoards(ownerId: string): Promise<BoardRecord[]> {
-  return withLock(() => {
-    const rows = getDb()
+  return withLock(async () => {
+    const rows = await getDb()
       .prepare(
         `SELECT * FROM boards
          WHERE owner_id = ? AND archived_at IS NULL
@@ -884,14 +434,14 @@ export async function devListBoardsPage(
   requestedPage: number,
   pageSize: number,
 ): Promise<{ boards: BoardRecord[]; total: number; page: number; totalPages: number }> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const total = (db.prepare(
+    const total = (await db.prepare(
       "SELECT COUNT(*) AS count FROM boards WHERE owner_id = ? AND archived_at IS NULL",
     ).get(ownerId) as { count: number }).count;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(requestedPage, totalPages);
-    const rows = db.prepare(
+    const rows = await db.prepare(
       `SELECT * FROM boards
        WHERE owner_id = ? AND archived_at IS NULL
        ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
@@ -903,8 +453,8 @@ export async function devListBoardsPage(
 export async function devListArchivedBoards(
   ownerId: string,
 ): Promise<BoardRecord[]> {
-  return withLock(() => {
-    const rows = getDb()
+  return withLock(async () => {
+    const rows = await getDb()
       .prepare(
         `SELECT * FROM boards
          WHERE owner_id = ? AND archived_at IS NOT NULL
@@ -918,8 +468,8 @@ export async function devListArchivedBoards(
 export async function devListAllBoards(
   ownerId: string,
 ): Promise<BoardRecord[]> {
-  return withLock(() => {
-    const rows = getDb()
+  return withLock(async () => {
+    const rows = await getDb()
       .prepare(
         `SELECT * FROM boards WHERE owner_id = ?
          ORDER BY updated_at DESC LIMIT 200`,
@@ -930,8 +480,8 @@ export async function devListAllBoards(
 }
 
 export async function devGetBoard(id: string): Promise<BoardRecord | null> {
-  return withLock(() => {
-    const row = getBoardRow(id);
+  return withLock(async () => {
+    const row = await getBoardRow(id);
     return row ? toBoard(row) : null;
   });
 }
@@ -941,7 +491,7 @@ export async function devCreateBoard(
   input: NewBoardInput,
   creatorName = "",
 ): Promise<BoardRecord> {
-  return withLock(() => {
+  return withLock(async () => {
     const now = nowIso();
     const row: BoardRow = {
       id: crypto.randomUUID(),
@@ -962,7 +512,7 @@ export async function devCreateBoard(
       created_at: now,
       updated_at: now,
     };
-    const result = getDb()
+    const result = await getDb()
       .prepare(
         `INSERT INTO boards
           (id, owner_id, name, creator_name, player_a, player_b, target_score, best_of,
@@ -1003,9 +553,9 @@ export async function devUpdateBoardMeta(
   ownerId: string,
   patch: BoardMetaPatch,
 ): Promise<BoardRecord> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const current = getBoardRow(id);
+    const current = await getBoardRow(id);
     if (!current) throw new AppError("NOT_FOUND", "记分牌不存在");
     if (current.owner_id !== ownerId) {
       throw new AppError("FORBIDDEN", "只有创建者可以修改记分牌");
@@ -1033,11 +583,11 @@ export async function devUpdateBoardMeta(
       throw new AppError("BAD_REQUEST", "比赛开始后不能修改局末确认规则");
     }
 
-    const result = db.prepare(
+    const result = await db.prepare(
       `UPDATE boards
        SET name = ?, player_a = ?, player_b = ?, require_confirm = ?, rest_seconds = ?, winner_reward = ?, loser_penalty = ?, updated_at = ?
        WHERE id = ? AND owner_id = ?
-         AND ((require_confirm = ? AND rest_seconds = ? AND winner_reward = ? AND loser_penalty = ?) OR json_array_length(events) = 0)`,
+         AND ((require_confirm = ? AND rest_seconds = ? AND winner_reward = ? AND loser_penalty = ?) OR JSON_LENGTH(events) = 0)`,
     ).run(
       patch.name ?? current.name,
       patch.playerA ?? current.player_a,
@@ -1061,7 +611,7 @@ export async function devUpdateBoardMeta(
     if (result.changes === 0) {
       throw new AppError("CONFLICT", "比赛状态已变化，请刷新后重试");
     }
-    return toBoard(getBoardRow(id)!);
+    return toBoard((await getBoardRow(id))!);
   });
 }
 
@@ -1072,9 +622,9 @@ export async function devSetEvents(
   events: BoardEvent[],
   expectedUpdatedAt?: string,
 ): Promise<BoardRecord | null> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const current = getBoardRow(id);
+    const current = await getBoardRow(id);
     if (!current) throw new AppError("NOT_FOUND", "记分牌不存在");
     if (current.owner_id !== ownerId) {
       throw new AppError("FORBIDDEN", "只有创建者可以计分");
@@ -1086,10 +636,10 @@ export async function devSetEvents(
       throw new AppError("ARCHIVED", "这块记分牌已删除，请先恢复再计分");
     }
 
-    db.prepare(
+    await db.prepare(
       "UPDATE boards SET events = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
     ).run(JSON.stringify(events), nowIso(), id, ownerId);
-    return toBoard(getBoardRow(id)!);
+    return toBoard((await getBoardRow(id))!);
   });
 }
 
@@ -1097,20 +647,20 @@ export async function devArchiveBoard(
   id: string,
   ownerId: string,
 ): Promise<BoardRecord> {
-  return withLock(() => {
-    const current = getBoardRow(id);
+  return withLock(async () => {
+    const current = await getBoardRow(id);
     if (!current) throw new AppError("NOT_FOUND", "记分牌不存在");
     if (current.owner_id !== ownerId) {
       throw new AppError("FORBIDDEN", "只有创建者可以删除记分牌");
     }
 
     const now = nowIso();
-    getDb()
+    await getDb()
       .prepare(
         "UPDATE boards SET archived_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
       )
       .run(now, now, id, ownerId);
-    return toBoard(getBoardRow(id)!);
+    return toBoard((await getBoardRow(id))!);
   });
 }
 
@@ -1118,19 +668,19 @@ export async function devRestoreBoard(
   id: string,
   ownerId: string,
 ): Promise<BoardRecord> {
-  return withLock(() => {
-    const current = getBoardRow(id);
+  return withLock(async () => {
+    const current = await getBoardRow(id);
     if (!current) throw new AppError("NOT_FOUND", "记分牌不存在");
     if (current.owner_id !== ownerId) {
       throw new AppError("FORBIDDEN", "只有创建者可以恢复记分牌");
     }
 
-    getDb()
+    await getDb()
       .prepare(
         "UPDATE boards SET archived_at = NULL, updated_at = ? WHERE id = ? AND owner_id = ?",
       )
       .run(nowIso(), id, ownerId);
-    return toBoard(getBoardRow(id)!);
+    return toBoard((await getBoardRow(id))!);
   });
 }
 
@@ -1138,13 +688,13 @@ export async function devDeleteBoard(
   id: string,
   ownerId: string,
 ): Promise<void> {
-  return withLock(() => {
-    const current = getBoardRow(id);
+  return withLock(async () => {
+    const current = await getBoardRow(id);
     if (!current) throw new AppError("NOT_FOUND", "记分牌不存在");
     if (current.owner_id !== ownerId) {
       throw new AppError("FORBIDDEN", "只有创建者可以删除记分牌");
     }
-    getDb()
+    await getDb()
       .prepare("DELETE FROM boards WHERE id = ? AND owner_id = ?")
       .run(id, ownerId);
   });
@@ -1209,13 +759,13 @@ function attachmentStorageRefs(
   ]);
 }
 
-function listAttachmentsForThreads(
-  db: DatabaseSync,
+async function listAttachmentsForThreads(
+  db: MysqlDb,
   threadIds: string[],
-): ForumAttachmentRow[] {
+): Promise<ForumAttachmentRow[]> {
   if (threadIds.length === 0) return [];
   const placeholders = threadIds.map(() => "?").join(",");
-  return db
+  return await db
     .prepare(
       `SELECT * FROM forum_attachments
        WHERE thread_id IN (${placeholders})
@@ -1224,13 +774,13 @@ function listAttachmentsForThreads(
     .all(...threadIds) as unknown as ForumAttachmentRow[];
 }
 
-function listAttachmentsForComments(
-  db: DatabaseSync,
+async function listAttachmentsForComments(
+  db: MysqlDb,
   commentIds: string[],
-): ForumAttachmentRow[] {
+): Promise<ForumAttachmentRow[]> {
   if (commentIds.length === 0) return [];
   const placeholders = commentIds.map(() => "?").join(",");
-  return db
+  return await db
     .prepare(
       `SELECT * FROM forum_attachments
        WHERE comment_id IN (${placeholders})
@@ -1239,11 +789,11 @@ function listAttachmentsForComments(
     .all(...commentIds) as unknown as ForumAttachmentRow[];
 }
 
-function listAttachmentsForThread(
-  db: DatabaseSync,
+async function listAttachmentsForThread(
+  db: MysqlDb,
   threadId: string,
-): ForumAttachmentRow[] {
-  return db
+): Promise<ForumAttachmentRow[]> {
+  return await db
     .prepare(
       `SELECT * FROM forum_attachments
        WHERE thread_id = ?
@@ -1252,11 +802,11 @@ function listAttachmentsForThread(
     .all(threadId) as unknown as ForumAttachmentRow[];
 }
 
-function listAttachmentsForComment(
-  db: DatabaseSync,
+async function listAttachmentsForComment(
+  db: MysqlDb,
   commentId: string,
-): ForumAttachmentRow[] {
-  return db
+): Promise<ForumAttachmentRow[]> {
+  return await db
     .prepare(
       `SELECT * FROM forum_attachments
        WHERE comment_id = ?
@@ -1280,13 +830,13 @@ function groupAttachments(
   return grouped;
 }
 
-function linkAttachments(
-  db: DatabaseSync,
+async function linkAttachments(
+  db: MysqlDb,
   ids: string[],
   target: { threadId: string } | { commentId: string },
   authorId: string,
   startOrder = 0,
-): void {
+): Promise<void> {
   if (ids.length === 0) return;
   const threadId = "threadId" in target ? target.threadId : null;
   const commentId = "commentId" in target ? target.commentId : null;
@@ -1296,8 +846,8 @@ function linkAttachments(
      WHERE id = ? AND author_id = ?
        AND thread_id IS NULL AND comment_id IS NULL`,
   );
-  ids.forEach((id, index) => {
-    const result = update.run(
+  for (const [index, id] of ids.entries()) {
+    const result = await update.run(
       threadId,
       commentId,
       startOrder + index,
@@ -1307,15 +857,15 @@ function linkAttachments(
     if (result.changes !== 1) {
       throw new AppError("BAD_REQUEST", "图片不存在或已被使用");
     }
-  });
+  }
 }
 
-function collectAttachmentRefs(
-  db: DatabaseSync,
+async function collectAttachmentRefs(
+  db: MysqlDb,
   where: string,
   ...params: string[]
-): AttachmentStorageRef[] {
-  const rows = db
+): Promise<AttachmentStorageRef[]> {
+  const rows = await db
     .prepare(
       `SELECT storage_provider, storage_key, thumb_key
        FROM forum_attachments WHERE ${where}`,
@@ -1325,20 +875,20 @@ function collectAttachmentRefs(
 }
 
 /** 游客清理前收集将被级联删除的图片存储信息（含暂存图与帖子下他人评论的图）。 */
-function collectGuestAttachmentRefs(
-  db: DatabaseSync,
+async function collectGuestAttachmentRefs(
+  db: MysqlDb,
   authorId: string,
   threadIds: string[],
   commentIds: string[],
-): AttachmentStorageRef[] {
+): Promise<AttachmentStorageRef[]> {
   const select = `SELECT storage_provider, storage_key, thumb_key FROM forum_attachments WHERE `;
-  const rows = db
+  const rows = await db
     .prepare(`${select}author_id = ?`)
     .all(authorId) as unknown as AttachmentRefRow[];
   if (threadIds.length > 0) {
     const placeholders = threadIds.map(() => "?").join(",");
     rows.push(
-      ...(db
+      ...(await db
         .prepare(`${select}thread_id IN (${placeholders})`)
         .all(...threadIds) as unknown as AttachmentRefRow[]),
     );
@@ -1346,7 +896,7 @@ function collectGuestAttachmentRefs(
   if (commentIds.length > 0) {
     const placeholders = commentIds.map(() => "?").join(",");
     rows.push(
-      ...(db
+      ...(await db
         .prepare(`${select}comment_id IN (${placeholders})`)
         .all(...commentIds) as unknown as AttachmentRefRow[]),
     );
@@ -1398,15 +948,15 @@ function toComment(
   };
 }
 
-function getThreadRow(id: string): ThreadRow | null {
-  const row = getDb()
+async function getThreadRow(id: string): Promise<ThreadRow | null> {
+  const row = await getDb()
     .prepare("SELECT * FROM threads WHERE id = ?")
     .get(id) as unknown as ThreadRow | undefined;
   return row ?? null;
 }
 
-function threadReplyCount(id: string): number {
-  const row = getDb()
+async function threadReplyCount(id: string): Promise<number> {
+  const row = await getDb()
     .prepare("SELECT COUNT(*) AS c FROM comments WHERE thread_id = ?")
     .get(id) as unknown as { c: number };
   return Number(row?.c ?? 0);
@@ -1416,24 +966,26 @@ export async function devListThreads(
   keyword: string,
   limit: number,
 ): Promise<ThreadRecord[]> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
     const like = `%${keyword.trim()}%`;
-    // 同一毫秒内的帖子用 rowid（插入顺序）做次级排序，保证顺序稳定。
-    const rows = db
+    // 同一毫秒内的帖子用 id 做次级排序，保证顺序稳定（MySQL 没有 SQLite 的 rowid）。
+    const rows = await db
       .prepare(
         `SELECT * FROM threads
          WHERE ? = '' OR title LIKE ? OR content LIKE ?
-         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+         ORDER BY created_at DESC, id DESC LIMIT ?`,
       )
       .all(keyword.trim(), like, like, limit) as unknown as ThreadRow[];
-    const attachments = listAttachmentsForThreads(
+    const attachments = await listAttachmentsForThreads(
       db,
       rows.map((row) => row.id),
     );
     const grouped = groupAttachments(attachments, "thread_id");
-    return rows.map((row) =>
-      toThread(row, threadReplyCount(row.id), grouped.get(row.id) ?? []),
+    return await Promise.all(
+      rows.map(async (row) =>
+        toThread(row, await threadReplyCount(row.id), grouped.get(row.id) ?? []),
+      ),
     );
   });
 }
@@ -1447,57 +999,57 @@ export async function devCreateThread(
   attachmentIds: string[],
   meetup: MeetupInput | null = null,
 ): Promise<ThreadRecord> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
     const id = crypto.randomUUID();
     const now = nowIso();
-    db.exec("BEGIN IMMEDIATE");
+    await db.exec("BEGIN IMMEDIATE");
     try {
       if (meetup) {
-        const author = db.prepare("SELECT is_guest FROM users WHERE id = ?").get(authorId) as { is_guest: number } | undefined;
+        const author = await db.prepare("SELECT is_guest FROM users WHERE id = ?").get(authorId) as { is_guest: number } | undefined;
         if (!author || author.is_guest === 1) throw new AppError("FORBIDDEN", "游客不能发布约球帖");
       }
-      db.prepare(
+      await db.prepare(
         `INSERT INTO threads
            (id, author_id, author_name, title, content, ip_location, like_count, liked_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, '[]', ?, ?)`,
       ).run(id, authorId, authorName, title, content, meta.ipLocation, now, now);
       if (meetup) {
-        db.prepare(
+        await db.prepare(
           `INSERT INTO meetup_posts
            (thread_id, start_at, venue, game_type, skill_level, spots_total, fee_note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(id, meetup.startAt, meetup.venue, meetup.gameType,
           meetup.skillLevel, meetup.spotsTotal, meetup.feeNote, now);
       }
-      linkAttachments(db, attachmentIds, { threadId: id }, authorId);
+      await linkAttachments(db, attachmentIds, { threadId: id }, authorId);
       if (meta.ip) {
-        db.prepare(
+        await db.prepare(
           `INSERT INTO thread_ip_records (thread_id, ip, ip_text, created_at)
            VALUES (?, ?, ?, ?)
-           ON CONFLICT(thread_id) DO UPDATE
-             SET ip = excluded.ip, ip_text = excluded.ip_text`,
+           ON DUPLICATE KEY UPDATE
+             ip = VALUES(ip), ip_text = VALUES(ip_text)`,
         ).run(id, meta.ip, meta.ipLocationDetail ?? "", now);
       }
-      db.exec("COMMIT");
+      await db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      await db.exec("ROLLBACK");
       throw error;
     }
     return toThread(
-      getThreadRow(id)!,
+      (await getThreadRow(id))!,
       0,
-      listAttachmentsForThread(db, id),
+      await listAttachmentsForThread(db, id),
     );
   });
 }
 
 export async function devGetThread(id: string): Promise<ThreadRecord | null> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const row = getThreadRow(id);
+    const row = await getThreadRow(id);
     return row
-      ? toThread(row, threadReplyCount(id), listAttachmentsForThread(db, id))
+      ? toThread(row, await threadReplyCount(id), await listAttachmentsForThread(db, id))
       : null;
   });
 }
@@ -1507,20 +1059,20 @@ export async function devDeleteThread(
   ownerId: string,
   isAdmin = false,
 ): Promise<void> {
-  return withLock(() => {
-    const current = getThreadRow(id);
+  return withLock(async () => {
+    const current = await getThreadRow(id);
     if (!current) throw new AppError("NOT_FOUND", "帖子不存在");
     if (current.author_id !== ownerId && !isAdmin) {
       throw new AppError("FORBIDDEN", "只有发帖人或管理员可以删除帖子");
     }
-    // 先删评论再删帖子：SQLite 开启外键时级联删除依赖子查询，显式删除更稳。
-    getDb()
+    // 先删评论再删帖子：外键级联已配置，显式按序删除更可控。
+    await getDb()
       .prepare("DELETE FROM comments WHERE thread_id = ?")
       .run(id);
     if (isAdmin) {
-      getDb().prepare("DELETE FROM threads WHERE id = ?").run(id);
+      await getDb().prepare("DELETE FROM threads WHERE id = ?").run(id);
     } else {
-      getDb()
+      await getDb()
         .prepare("DELETE FROM threads WHERE id = ? AND author_id = ?")
         .run(id, ownerId);
     }
@@ -1538,14 +1090,14 @@ export async function devUpdateThread(
     meetup?: MeetupInput | null;
   },
 ): Promise<ThreadRecord> {
-  const { refs, thread } = await withLock(() => {
+  const { refs, thread } = await withLock(async () => {
     const db = getDb();
-    const current = getThreadRow(id);
+    const current = await getThreadRow(id);
     if (!current) throw new AppError("NOT_FOUND", "帖子不存在");
     if (current.author_id !== ownerId) {
       throw new AppError("FORBIDDEN", "只有发帖人可以编辑帖子");
     }
-    const existingMeetup = db.prepare(
+    const existingMeetup = await db.prepare(
       "SELECT joined_count FROM meetup_posts WHERE thread_id = ?",
     ).get(id) as { joined_count: number } | undefined;
     if (input.meetup && !existingMeetup) {
@@ -1555,7 +1107,7 @@ export async function devUpdateThread(
       throw new AppError("CONFLICT", "招募人数不能少于已参加人数");
     }
 
-    const existing = listAttachmentsForThread(db, id);
+    const existing = await listAttachmentsForThread(db, id);
     const existingIds = new Set(existing.map((row) => row.id));
     for (const keepId of input.keepAttachmentIds) {
       if (!existingIds.has(keepId)) {
@@ -1565,11 +1117,11 @@ export async function devUpdateThread(
     const keepSet = new Set(input.keepAttachmentIds);
     const removed = existing.filter((row) => !keepSet.has(row.id));
 
-    db.exec("BEGIN IMMEDIATE");
+    await db.exec("BEGIN IMMEDIATE");
     try {
       if (removed.length > 0) {
         const placeholders = removed.map(() => "?").join(",");
-        db.prepare(
+        await db.prepare(
           `DELETE FROM forum_attachments
            WHERE thread_id = ? AND id IN (${placeholders})`,
         ).run(id, ...removed.map((row) => row.id));
@@ -1577,38 +1129,38 @@ export async function devUpdateThread(
       const order = db.prepare(
         "UPDATE forum_attachments SET sort_order = ? WHERE id = ? AND thread_id = ?",
       );
-      input.keepAttachmentIds.forEach((attachmentId, index) => {
-        order.run(index, attachmentId, id);
-      });
-      linkAttachments(
+      for (const [index, attachmentId] of input.keepAttachmentIds.entries()) {
+        await order.run(index, attachmentId, id);
+      }
+      await linkAttachments(
         db,
         input.attachmentIds,
         { threadId: id },
         ownerId,
         input.keepAttachmentIds.length,
       );
-      db.prepare(
+      await db.prepare(
         "UPDATE threads SET title = ?, content = ?, updated_at = ? WHERE id = ?",
       ).run(input.title, input.content, nowIso(), id);
       if (input.meetup) {
-        db.prepare(
+        await db.prepare(
           `UPDATE meetup_posts SET start_at = ?, venue = ?, game_type = ?,
            skill_level = ?, spots_total = ?, fee_note = ? WHERE thread_id = ?`,
         ).run(input.meetup.startAt, input.meetup.venue, input.meetup.gameType,
           input.meetup.skillLevel, input.meetup.spotsTotal, input.meetup.feeNote, id);
       }
-      db.exec("COMMIT");
+      await db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      await db.exec("ROLLBACK");
       throw error;
     }
 
     return {
       refs: attachmentStorageRefs(removed),
       thread: toThread(
-        getThreadRow(id)!,
-        threadReplyCount(id),
-        listAttachmentsForThread(db, id),
+        (await getThreadRow(id))!,
+        await threadReplyCount(id),
+        await listAttachmentsForThread(db, id),
       ),
     };
   });
@@ -1620,23 +1172,25 @@ export async function devListMyThreads(
   authorId: string,
   limit: number,
 ): Promise<ThreadRecord[]> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const rows = db
+    const rows = await db
       .prepare(
         `SELECT * FROM threads WHERE author_id = ?
-         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+         ORDER BY created_at DESC, id DESC LIMIT ?`,
       )
       .all(authorId, limit) as unknown as ThreadRow[];
     const grouped = groupAttachments(
-      listAttachmentsForThreads(
+      await listAttachmentsForThreads(
         db,
         rows.map((row) => row.id),
       ),
       "thread_id",
     );
-    return rows.map((row) =>
-      toThread(row, threadReplyCount(row.id), grouped.get(row.id) ?? []),
+    return await Promise.all(
+      rows.map(async (row) =>
+        toThread(row, await threadReplyCount(row.id), grouped.get(row.id) ?? []),
+      ),
     );
   });
 }
@@ -1668,9 +1222,9 @@ function toMeetup(row: MeetupRow): MeetupSummary {
 
 export async function devListMeetups(threadIds: string[]): Promise<Map<string, MeetupSummary>> {
   if (threadIds.length === 0) return new Map();
-  return withLock(() => {
+  return withLock(async () => {
     const marks = threadIds.map(() => "?").join(",");
-    const rows = getDb().prepare(
+    const rows = await getDb().prepare(
       `SELECT * FROM meetup_posts WHERE thread_id IN (${marks})`,
     ).all(...threadIds) as unknown as MeetupRow[];
     return new Map(rows.map((row) => [row.thread_id, toMeetup(row)]));
@@ -1678,77 +1232,77 @@ export async function devListMeetups(threadIds: string[]): Promise<Map<string, M
 }
 
 export async function devHasMeetupSignup(threadId: string, userId: string): Promise<boolean> {
-  return withLock(() => Boolean(getDb().prepare(
+  return withLock(async () => Boolean(await getDb().prepare(
     "SELECT 1 FROM meetup_signups WHERE thread_id = ? AND user_id = ?",
   ).get(threadId, userId)));
 }
 
 export async function devJoinMeetup(threadId: string, userId: string): Promise<MeetupSummary> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    db.exec("BEGIN IMMEDIATE");
+    await db.exec("BEGIN IMMEDIATE");
     try {
-      const user = db.prepare("SELECT is_guest FROM users WHERE id = ?").get(userId) as { is_guest: number } | undefined;
+      const user = await db.prepare("SELECT is_guest FROM users WHERE id = ?").get(userId) as { is_guest: number } | undefined;
       if (!user || user.is_guest === 1) throw new AppError("FORBIDDEN", "游客不能参加约球");
-      const row = db.prepare(
+      const row = await db.prepare(
         `SELECT m.*, t.author_id FROM meetup_posts m
          JOIN threads t ON t.id = m.thread_id WHERE m.thread_id = ?`,
       ).get(threadId) as (MeetupRow & { author_id: string }) | undefined;
       if (!row) throw new AppError("NOT_FOUND", "约球帖不存在");
       if (row.author_id === userId) throw new AppError("BAD_REQUEST", "发起人无需报名");
-      const existing = db.prepare(
+      const existing = await db.prepare(
         "SELECT 1 FROM meetup_signups WHERE thread_id = ? AND user_id = ?",
       ).get(threadId, userId);
       if (!existing) {
         if (row.is_closed || Date.parse(row.start_at) <= Date.now() || row.joined_count >= row.spots_total) {
           throw new AppError("CONFLICT", "约球已结束或名额已满");
         }
-        db.prepare(
+        await db.prepare(
           "INSERT INTO meetup_signups (thread_id, user_id, joined_at) VALUES (?, ?, ?)",
         ).run(threadId, userId, nowIso());
       }
-      const updated = db.prepare("SELECT * FROM meetup_posts WHERE thread_id = ?")
+      const updated = await db.prepare("SELECT * FROM meetup_posts WHERE thread_id = ?")
         .get(threadId) as MeetupRow;
-      db.exec("COMMIT");
+      await db.exec("COMMIT");
       return toMeetup(updated);
     } catch (error) {
-      db.exec("ROLLBACK");
+      await db.exec("ROLLBACK");
       throw error;
     }
   });
 }
 
 export async function devLeaveMeetup(threadId: string, userId: string): Promise<MeetupSummary> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    db.exec("BEGIN IMMEDIATE");
+    await db.exec("BEGIN IMMEDIATE");
     try {
-      const row = db.prepare("SELECT * FROM meetup_posts WHERE thread_id = ?")
+      const row = await db.prepare("SELECT * FROM meetup_posts WHERE thread_id = ?")
         .get(threadId) as MeetupRow | undefined;
       if (!row) throw new AppError("NOT_FOUND", "约球帖不存在");
-      db.prepare("DELETE FROM meetup_signups WHERE thread_id = ? AND user_id = ?")
+      await db.prepare("DELETE FROM meetup_signups WHERE thread_id = ? AND user_id = ?")
         .run(threadId, userId);
-      const updated = db.prepare("SELECT * FROM meetup_posts WHERE thread_id = ?")
+      const updated = await db.prepare("SELECT * FROM meetup_posts WHERE thread_id = ?")
         .get(threadId) as MeetupRow;
-      db.exec("COMMIT");
+      await db.exec("COMMIT");
       return toMeetup(updated);
     } catch (error) {
-      db.exec("ROLLBACK");
+      await db.exec("ROLLBACK");
       throw error;
     }
   });
 }
 
 export async function devCloseMeetup(threadId: string, ownerId: string): Promise<MeetupSummary> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const row = db.prepare(
+    const row = await db.prepare(
       `SELECT m.*, t.author_id FROM meetup_posts m
        JOIN threads t ON t.id = m.thread_id WHERE m.thread_id = ?`,
     ).get(threadId) as (MeetupRow & { author_id: string }) | undefined;
     if (!row) throw new AppError("NOT_FOUND", "约球帖不存在");
     if (row.author_id !== ownerId) throw new AppError("FORBIDDEN", "只有发起人可以关闭招募");
-    db.prepare("UPDATE meetup_posts SET is_closed = 1 WHERE thread_id = ?").run(threadId);
+    await db.prepare("UPDATE meetup_posts SET is_closed = 1 WHERE thread_id = ?").run(threadId);
     return { ...toMeetup(row), isClosed: true };
   });
 }
@@ -1757,16 +1311,16 @@ export async function devToggleThreadLike(
   id: string,
   userId: string,
 ): Promise<ThreadRecord> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const current = getThreadRow(id);
+    const current = await getThreadRow(id);
     if (!current) throw new AppError("NOT_FOUND", "帖子不存在");
     const liked = JSON.parse(current.liked_by || "[]") as string[];
     const index = liked.indexOf(userId);
     const likedNow = index === -1;
     if (likedNow) liked.push(userId);
     else liked.splice(index, 1);
-    db.prepare(
+    await db.prepare(
       `UPDATE threads
        SET liked_by = ?, like_count = ?, updated_at = ?
        WHERE id = ?`,
@@ -1777,9 +1331,9 @@ export async function devToggleThreadLike(
       id,
     );
     return toThread(
-      getThreadRow(id)!,
-      threadReplyCount(id),
-      listAttachmentsForThread(db, id),
+      (await getThreadRow(id))!,
+      await threadReplyCount(id),
+      await listAttachmentsForThread(db, id),
     );
   });
 }
@@ -1787,9 +1341,9 @@ export async function devToggleThreadLike(
 export async function devListComments(
   threadId: string,
 ): Promise<CommentRecord[]> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const rows = db
+    const rows = await db
       .prepare(
         `SELECT c.*, p.author_name AS parent_author_name
          FROM comments c
@@ -1801,7 +1355,7 @@ export async function devListComments(
         CommentRow & { parent_author_name: string | null }
       >;
     const grouped = groupAttachments(
-      listAttachmentsForComments(
+      await listAttachmentsForComments(
         db,
         rows.map((row) => row.id),
       ),
@@ -1826,9 +1380,9 @@ export async function devListCommentsPage(
   page: number;
   totalPages: number;
 }> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const counts = db.prepare(
+    const counts = await db.prepare(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN parent_id IS NULL THEN 1 ELSE 0 END) AS roots
        FROM comments WHERE thread_id = ?`,
@@ -1842,7 +1396,7 @@ export async function devListCommentsPage(
       newest: "created_at DESC, id DESC",
       hot: "like_count DESC, created_at ASC, id ASC",
     }[sort];
-    const rootRows = db.prepare(
+    const rootRows = await db.prepare(
       `SELECT id FROM comments
        WHERE thread_id = ? AND parent_id IS NULL
        ORDER BY ${rootOrder} LIMIT ? OFFSET ?`,
@@ -1852,14 +1406,14 @@ export async function devListCommentsPage(
       return { comments: [], total: counts.total, totalRoots, page, totalPages };
     }
     const placeholders = rootIds.map(() => "?").join(", ");
-    const rows = db.prepare(
+    const rows = await db.prepare(
       `SELECT c.*, p.author_name AS parent_author_name
        FROM comments c LEFT JOIN comments p ON p.id = c.parent_id
        WHERE c.thread_id = ? AND (c.id IN (${placeholders}) OR c.parent_id IN (${placeholders}))
        ORDER BY c.created_at ASC, c.id ASC`,
     ).all(threadId, ...rootIds, ...rootIds) as Array<CommentRow & { parent_author_name: string | null }>;
     const grouped = groupAttachments(
-      listAttachmentsForComments(db, rows.map((row) => row.id)),
+      await listAttachmentsForComments(db, rows.map((row) => row.id)),
       "comment_id",
     );
     const toRecord = (row: CommentRow & { parent_author_name: string | null }) => ({
@@ -1893,15 +1447,15 @@ export async function devCreateComment(
     meta: ContentMeta;
   },
 ): Promise<CommentRecord> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const thread = getThreadRow(input.threadId);
+    const thread = await getThreadRow(input.threadId);
     if (!thread) throw new AppError("NOT_FOUND", "帖子不存在");
     let parentId: string | null = null;
     let replyToId: string | null = null;
     let replyToAuthorName: string | null = null;
     if (input.parentId) {
-      const parent = db
+      const parent = await db
         .prepare("SELECT * FROM comments WHERE id = ? AND thread_id = ?")
         .get(input.parentId, input.threadId) as unknown as
         | CommentRow
@@ -1914,9 +1468,9 @@ export async function devCreateComment(
     }
     const id = crypto.randomUUID();
     const now = nowIso();
-    db.exec("BEGIN IMMEDIATE");
+    await db.exec("BEGIN IMMEDIATE");
     try {
-      db.prepare(
+      await db.prepare(
         `INSERT INTO comments
            (id, thread_id, author_id, author_name, parent_id, reply_to_id,
             reply_to_author_name, content, ip_location, like_count, liked_by, created_at)
@@ -1933,13 +1487,13 @@ export async function devCreateComment(
         input.meta.ipLocation,
         now,
       );
-      linkAttachments(db, input.attachmentIds, { commentId: id }, input.authorId);
+      await linkAttachments(db, input.attachmentIds, { commentId: id }, input.authorId);
       if (input.meta.ip) {
-        db.prepare(
+        await db.prepare(
           `INSERT INTO comment_ip_records (comment_id, ip, ip_text, created_at)
            VALUES (?, ?, ?, ?)
-           ON CONFLICT(comment_id) DO UPDATE
-             SET ip = excluded.ip, ip_text = excluded.ip_text`,
+           ON DUPLICATE KEY UPDATE
+             ip = VALUES(ip), ip_text = VALUES(ip_text)`,
         ).run(
           id,
           input.meta.ip,
@@ -1947,12 +1501,12 @@ export async function devCreateComment(
           now,
         );
       }
-      db.exec("COMMIT");
+      await db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      await db.exec("ROLLBACK");
       throw error;
     }
-    const row = db
+    const row = await db
       .prepare(
         `SELECT c.*, p.author_name AS parent_author_name
          FROM comments c
@@ -1961,7 +1515,7 @@ export async function devCreateComment(
       )
       .get(id) as unknown as CommentRow & { parent_author_name: string | null };
     return {
-      ...toComment(row, listAttachmentsForComment(db, id)),
+      ...toComment(row, await listAttachmentsForComment(db, id)),
       parentAuthorName: row.parent_author_name ?? null,
     };
   });
@@ -1972,8 +1526,8 @@ export async function devDeleteComment(
   ownerId: string,
   isAdmin = false,
 ): Promise<void> {
-  return withLock(() => {
-    const current = getDb()
+  return withLock(async () => {
+    const current = await getDb()
       .prepare("SELECT * FROM comments WHERE id = ?")
       .get(id) as unknown as CommentRow | undefined;
     if (!current) throw new AppError("NOT_FOUND", "评论不存在");
@@ -1981,13 +1535,13 @@ export async function devDeleteComment(
       throw new AppError("FORBIDDEN", "只有评论作者或管理员可以删除评论");
     }
     // 子楼跟随父评论删除；回复数在读取时统计，无需维护。
-    getDb()
+    await getDb()
       .prepare("DELETE FROM comments WHERE parent_id = ?")
       .run(id);
     if (isAdmin) {
-      getDb().prepare("DELETE FROM comments WHERE id = ?").run(id);
+      await getDb().prepare("DELETE FROM comments WHERE id = ?").run(id);
     } else {
-      getDb()
+      await getDb()
         .prepare("DELETE FROM comments WHERE id = ? AND author_id = ?")
         .run(id, ownerId);
     }
@@ -2003,9 +1557,9 @@ export async function devUpdateComment(
     keepAttachmentIds: string[];
   },
 ): Promise<CommentRecord> {
-  const { refs, comment } = await withLock(() => {
+  const { refs, comment } = await withLock(async () => {
     const db = getDb();
-    const current = db
+    const current = await db
       .prepare("SELECT * FROM comments WHERE id = ?")
       .get(id) as unknown as CommentRow | undefined;
     if (!current) throw new AppError("NOT_FOUND", "评论不存在");
@@ -2013,7 +1567,7 @@ export async function devUpdateComment(
       throw new AppError("FORBIDDEN", "只有评论作者可以编辑评论");
     }
 
-    const existing = listAttachmentsForComment(db, id);
+    const existing = await listAttachmentsForComment(db, id);
     const existingIds = new Set(existing.map((row) => row.id));
     for (const keepId of input.keepAttachmentIds) {
       if (!existingIds.has(keepId)) {
@@ -2023,11 +1577,11 @@ export async function devUpdateComment(
     const keepSet = new Set(input.keepAttachmentIds);
     const removed = existing.filter((row) => !keepSet.has(row.id));
 
-    db.exec("BEGIN IMMEDIATE");
+    await db.exec("BEGIN IMMEDIATE");
     try {
       if (removed.length > 0) {
         const placeholders = removed.map(() => "?").join(",");
-        db.prepare(
+        await db.prepare(
           `DELETE FROM forum_attachments
            WHERE comment_id = ? AND id IN (${placeholders})`,
         ).run(id, ...removed.map((row) => row.id));
@@ -2036,28 +1590,28 @@ export async function devUpdateComment(
       const order = db.prepare(
         "UPDATE forum_attachments SET sort_order = ? WHERE id = ? AND comment_id = ?",
       );
-      input.keepAttachmentIds.forEach((attachmentId, index) => {
-        order.run(index, attachmentId, id);
-      });
-      linkAttachments(
+      for (const [index, attachmentId] of input.keepAttachmentIds.entries()) {
+        await order.run(index, attachmentId, id);
+      }
+      await linkAttachments(
         db,
         input.attachmentIds,
         { commentId: id },
         ownerId,
         input.keepAttachmentIds.length,
       );
-      db.prepare("UPDATE comments SET content = ?, edited_at = ? WHERE id = ?").run(
+      await db.prepare("UPDATE comments SET content = ?, edited_at = ? WHERE id = ?").run(
         input.content,
         nowIso(),
         id,
       );
-      db.exec("COMMIT");
+      await db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      await db.exec("ROLLBACK");
       throw error;
     }
 
-    const row = db
+    const row = await db
       .prepare(
         `SELECT c.*, p.author_name AS parent_author_name
          FROM comments c
@@ -2070,7 +1624,7 @@ export async function devUpdateComment(
     return {
       refs: attachmentStorageRefs(removed),
       comment: {
-        ...toComment(row, listAttachmentsForComment(db, id)),
+        ...toComment(row, await listAttachmentsForComment(db, id)),
         parentAuthorName: row.parent_author_name ?? null,
       },
     };
@@ -2083,9 +1637,9 @@ export async function devToggleCommentLike(
   id: string,
   userId: string,
 ): Promise<CommentRecord> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const current = db
+    const current = await db
       .prepare("SELECT * FROM comments WHERE id = ?")
       .get(id) as unknown as CommentRow | undefined;
     if (!current) throw new AppError("NOT_FOUND", "评论不存在");
@@ -2094,14 +1648,14 @@ export async function devToggleCommentLike(
     const likedNow = index === -1;
     if (likedNow) liked.push(userId);
     else liked.splice(index, 1);
-    db.prepare(
+    await db.prepare(
       "UPDATE comments SET liked_by = ?, like_count = ? WHERE id = ?",
     ).run(
       JSON.stringify(liked),
       Math.max(0, current.like_count + (likedNow ? 1 : -1)),
       id,
     );
-    const row = db
+    const row = await db
       .prepare(
         `SELECT c.*, p.author_name AS parent_author_name
          FROM comments c LEFT JOIN comments p ON p.id = c.parent_id
@@ -2109,7 +1663,7 @@ export async function devToggleCommentLike(
       )
       .get(id) as unknown as CommentRow & { parent_author_name: string | null };
     return {
-      ...toComment(row, listAttachmentsForComment(db, id)),
+      ...toComment(row, await listAttachmentsForComment(db, id)),
       parentAuthorName: row.parent_author_name ?? null,
     };
   });
@@ -2123,17 +1677,16 @@ export async function devCreateCommentReport(input: {
   reason: CommentReportReason;
   detail: string;
 }): Promise<void> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const comment = db
+    const comment = await db
       .prepare("SELECT id FROM comments WHERE id = ? AND thread_id = ?")
       .get(input.commentId, input.threadId);
     if (!comment) throw new AppError("NOT_FOUND", "评论不存在");
-    db.prepare(
-      `INSERT INTO comment_reports
+    await db.prepare(
+      `INSERT IGNORE INTO comment_reports
          (id, comment_id, thread_id, reporter_id, reporter_name, reason, detail, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
-       ON CONFLICT(comment_id, reporter_id) DO NOTHING`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
     ).run(
       crypto.randomUUID(),
       input.commentId,
@@ -2150,8 +1703,8 @@ export async function devCreateCommentReport(input: {
 export async function devListCommentReports(
   status: CommentReportStatus | "all" = "all",
 ): Promise<CommentReportRecord[]> {
-  return withLock(() => {
-    const rows = getDb()
+  return withLock(async () => {
+    const rows = await getDb()
       .prepare(
         `SELECT r.*, c.author_name AS comment_author_name,
                 c.content AS comment_content
@@ -2192,8 +1745,8 @@ export async function devHandleCommentReport(
   handlerId: string,
   status: Extract<CommentReportStatus, "resolved" | "dismissed">,
 ): Promise<void> {
-  return withLock(() => {
-    const result = getDb()
+  return withLock(async () => {
+    const result = await getDb()
       .prepare(
         `UPDATE comment_reports
          SET status = ?, handled_at = ?, handled_by = ?
@@ -2209,8 +1762,8 @@ export async function devHandleCommentReport(
 export async function devGetAttachment(
   id: string,
 ): Promise<ForumAttachmentRow | null> {
-  return withLock(() => {
-    const row = getDb()
+  return withLock(async () => {
+    const row = await getDb()
       .prepare("SELECT * FROM forum_attachments WHERE id = ?")
       .get(id) as unknown as ForumAttachmentRow | undefined;
     return row ?? null;
@@ -2220,20 +1773,20 @@ export async function devGetAttachment(
 export async function devCollectThreadAttachmentRefs(
   threadId: string,
 ): Promise<AttachmentStorageRef[]> {
-  return withLock(() => {
-    const refs = collectAttachmentRefs(
+  return withLock(async () => {
+    const refs = await collectAttachmentRefs(
       getDb(),
       "thread_id = ?",
       threadId,
     );
     // 帖子下的评论图片随评论级联删除，一并收集用于清理存储。
-    const commentIds = getDb()
+    const commentIds = await getDb()
       .prepare("SELECT id FROM comments WHERE thread_id = ?")
       .all(threadId) as unknown as Array<{ id: string }>;
     if (commentIds.length === 0) return refs;
     const placeholders = commentIds.map(() => "?").join(",");
     refs.push(
-      ...collectAttachmentRefs(
+      ...await collectAttachmentRefs(
         getDb(),
         `comment_id IN (${placeholders})`,
         ...commentIds.map((row) => row.id),
@@ -2246,17 +1799,17 @@ export async function devCollectThreadAttachmentRefs(
 export async function devCollectCommentAttachmentRefs(
   commentId: string,
 ): Promise<AttachmentStorageRef[]> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const own = collectAttachmentRefs(db, "comment_id = ?", commentId);
-    const childIds = db
+    const own = await collectAttachmentRefs(db, "comment_id = ?", commentId);
+    const childIds = await db
       .prepare("SELECT id FROM comments WHERE parent_id = ?")
       .all(commentId) as unknown as Array<{ id: string }>;
     if (childIds.length === 0) return own;
     const placeholders = childIds.map(() => "?").join(",");
     return [
       ...own,
-      ...collectAttachmentRefs(
+      ...await collectAttachmentRefs(
         db,
         `comment_id IN (${placeholders})`,
         ...childIds.map((row) => row.id),
@@ -2268,8 +1821,8 @@ export async function devCollectCommentAttachmentRefs(
 export async function devCountStagedAttachments(
   userId: string,
 ): Promise<number> {
-  return withLock(() => {
-    const row = getDb()
+  return withLock(async () => {
+    const row = await getDb()
       .prepare(
         `SELECT COUNT(*) AS c FROM forum_attachments
          WHERE author_id = ? AND thread_id IS NULL AND comment_id IS NULL`,
@@ -2283,8 +1836,8 @@ export async function devCountRecentAttachments(
   userId: string,
   since: string,
 ): Promise<number> {
-  return withLock(() => {
-    const row = getDb()
+  return withLock(async () => {
+    const row = await getDb()
       .prepare(
         "SELECT COUNT(*) AS c FROM forum_attachments WHERE author_id = ? AND created_at >= ?",
       )
@@ -2296,8 +1849,8 @@ export async function devCountRecentAttachments(
 export async function devCreateStagedAttachment(
   row: ForumAttachmentRow,
 ): Promise<void> {
-  return withLock(() => {
-    getDb()
+  return withLock(async () => {
+    await getDb()
       .prepare(
         `INSERT INTO forum_attachments
            (id, author_id, thread_id, comment_id, storage_provider, storage_key,
@@ -2327,16 +1880,16 @@ export async function devDeleteStagedAttachment(
   userId: string,
   id: string,
 ): Promise<ForumAttachmentRow | null> {
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
-    const row = db
+    const row = await db
       .prepare(
         `SELECT * FROM forum_attachments
          WHERE id = ? AND author_id = ? AND thread_id IS NULL AND comment_id IS NULL`,
       )
       .get(id, userId) as unknown as ForumAttachmentRow | undefined;
     if (!row) return null;
-    db.prepare("DELETE FROM forum_attachments WHERE id = ?").run(id);
+    await db.prepare("DELETE FROM forum_attachments WHERE id = ?").run(id);
     return row;
   });
 }
@@ -2345,8 +1898,8 @@ export async function devCollectStagedAttachments(
   cutoff: string,
   limit: number,
 ): Promise<ForumAttachmentRow[]> {
-  return withLock(() => {
-    const rows = getDb()
+  return withLock(async () => {
+    const rows = await getDb()
       .prepare(
         `SELECT * FROM forum_attachments
          WHERE thread_id IS NULL AND comment_id IS NULL AND created_at < ?
@@ -2361,11 +1914,11 @@ export async function devDeleteAttachmentRows(
   ids: string[],
 ): Promise<void> {
   if (ids.length === 0) return;
-  return withLock(() => {
+  return withLock(async () => {
     const db = getDb();
     const placeholders = ids.map(() => "?").join(",");
     // 只删仍未挂载的行：清理期间刚被发布使用的图片不能误删。
-    db.prepare(
+    await db.prepare(
       `DELETE FROM forum_attachments
        WHERE id IN (${placeholders})
          AND thread_id IS NULL AND comment_id IS NULL`,
@@ -2395,11 +1948,15 @@ function toPlaySession(row: PlaySessionRow): PlaySession {
   };
 }
 
-function playSessionWrite<T>(job: () => T): T {
+async function playSessionWrite<T>(job: () => Promise<T>): Promise<T> {
   try {
-    return job();
+    return await job();
   } catch (error) {
-    if (error instanceof Error && /UNIQUE constraint failed: play_sessions/.test(error.message)) {
+    const code = (error as { code?: string } | null)?.code;
+    const duplicate =
+      code === "ER_DUP_ENTRY" ||
+      (error instanceof Error && /Duplicate entry/i.test(error.message));
+    if (duplicate) {
       throw new AppError("CONFLICT", "这一天已经记录过了，可以打开当天记录修改");
     }
     throw error;
@@ -2411,8 +1968,8 @@ export async function devListPlaySessions(
   start: string,
   end: string,
 ): Promise<PlaySession[]> {
-  return withLock(() => {
-    const rows = getDb().prepare(
+  return withLock(async () => {
+    const rows = await getDb().prepare(
       `SELECT * FROM play_sessions WHERE owner_id = ? AND played_on >= ? AND played_on < ?
        ORDER BY played_on ASC`,
     ).all(ownerId, start, end) as unknown as PlaySessionRow[];
@@ -2421,16 +1978,16 @@ export async function devListPlaySessions(
 }
 
 export async function devCreatePlaySession(ownerId: string, input: PlaySessionInput): Promise<PlaySession> {
-  return withLock(() => playSessionWrite(() => {
+  return withLock(() => playSessionWrite(async () => {
     const id = crypto.randomUUID();
     const now = nowIso();
     const db = getDb();
-    db.prepare(
+    await db.prepare(
       `INSERT INTO play_sessions
        (id, owner_id, played_on, duration_minutes, mood, note, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, ownerId, input.playedOn, input.durationMinutes, input.mood, input.note, now, now);
-    return toPlaySession(db.prepare("SELECT * FROM play_sessions WHERE id = ?").get(id) as PlaySessionRow);
+    return toPlaySession(await db.prepare("SELECT * FROM play_sessions WHERE id = ?").get(id) as PlaySessionRow);
   }));
 }
 
@@ -2439,20 +1996,20 @@ export async function devUpdatePlaySession(
   ownerId: string,
   input: PlaySessionInput,
 ): Promise<PlaySession> {
-  return withLock(() => playSessionWrite(() => {
+  return withLock(() => playSessionWrite(async () => {
     const db = getDb();
-    const result = db.prepare(
+    const result = await db.prepare(
       `UPDATE play_sessions SET played_on = ?, duration_minutes = ?, mood = ?, note = ?, updated_at = ?
        WHERE id = ? AND owner_id = ?`,
     ).run(input.playedOn, input.durationMinutes, input.mood, input.note, nowIso(), id, ownerId);
     if (result.changes === 0) throw new AppError("NOT_FOUND", "打球记录不存在");
-    return toPlaySession(db.prepare("SELECT * FROM play_sessions WHERE id = ?").get(id) as PlaySessionRow);
+    return toPlaySession(await db.prepare("SELECT * FROM play_sessions WHERE id = ?").get(id) as PlaySessionRow);
   }));
 }
 
 export async function devDeletePlaySession(id: string, ownerId: string): Promise<void> {
-  return withLock(() => {
-    const result = getDb().prepare("DELETE FROM play_sessions WHERE id = ? AND owner_id = ?").run(id, ownerId);
+  return withLock(async () => {
+    const result = await getDb().prepare("DELETE FROM play_sessions WHERE id = ? AND owner_id = ?").run(id, ownerId);
     if (result.changes === 0) throw new AppError("NOT_FOUND", "打球记录不存在");
   });
 }

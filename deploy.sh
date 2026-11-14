@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # 羽球局 Web 一键部署脚本（Linux）
 #
+# 前置条件：一台可原生 TCP 直连的 MySQL 8.0.16+（host:3306）。
+#   HTTPS 端口转发域名只能转发 HTTP，不能承载 MySQL 协议。
+#
 # 用法（在 web/ 目录下执行）：
-#   sudo bash deploy.sh              # 一键部署：装依赖 + 构建 + 注册 systemd 服务并启动
+#   sudo bash deploy.sh              # 一键部署：装依赖 + 建库建表 + 构建 + 注册 systemd 服务并启动
+#   SKIP_DB_CHECK=1 sudo bash deploy.sh   # 数据库暂不可用时跳过建库检查
 #   bash deploy.sh status            # 查看运行状态
 #   bash deploy.sh logs              # 跟踪日志
 #   sudo bash deploy.sh stop         # 停止
@@ -26,10 +30,10 @@ die()  { echo -e "\033[31m[FAIL]\033[0m $*" >&2; exit 1; }
 is_root()    { [ "$(id -u)" = 0 ]; }
 has_systemd() { [ -d /run/systemd/system ]; }
 
-# 要求 Node >= 22.13（node:sqlite 免 flag），且 node:sqlite 可加载
+# Next.js 16 要求 Node >= 20.9；数据层改用 mysql2，不再依赖 node:sqlite
 node_ok() {
   command -v node >/dev/null 2>&1 || return 1
-  node -e "require('node:sqlite'); const [a,b]=process.versions.node.split('.').map(Number); process.exit((a>22||(a===22&&b>=13))?0:1)" >/dev/null 2>&1
+  node -e "const [a,b]=process.versions.node.split('.').map(Number); process.exit((a>20||(a===20&&b>=9))?0:1)" >/dev/null 2>&1
 }
 
 install_node() {
@@ -46,7 +50,7 @@ install_node() {
   elif command -v apk >/dev/null 2>&1; then
     apk add --no-cache nodejs npm
   else
-    die "未识别的包管理器，请手动安装 Node.js >= 22.13（需支持 node:sqlite）"
+    die "未识别的包管理器，请手动安装 Node.js >= 20.9"
   fi
 }
 
@@ -69,6 +73,8 @@ User=$APP_USER
 Group=$group
 WorkingDirectory=$APP_DIR
 Environment=PORT=$APP_PORT
+Environment=NODE_ENV=production
+# .env.local 由 next start 从 WorkingDirectory 自动加载（含 MYSQL_* 与 SMTP_*）
 ExecStart=$APP_DIR/node_modules/.bin/next start -H 0.0.0.0 -p $APP_PORT
 Restart=always
 RestartSec=3
@@ -191,13 +197,13 @@ deploy() {
     info "Node $(node -v) / npm $(npm -v)"
   else
     if is_root; then
-      warn "缺少 Node.js（需要 >= 22.13，应用依赖 node:sqlite），开始自动安装 Node 24..."
+      warn "缺少 Node.js（需要 >= 20.9），开始自动安装 Node 24..."
       install_node
     else
-      die "缺少 Node.js（需要 >= 22.13）。请安装后重试，或用 sudo bash deploy.sh 自动安装"
+      die "缺少 Node.js（需要 >= 20.9）。请安装后重试，或用 sudo bash deploy.sh 自动安装"
     fi
   fi
-  node_ok || die "Node.js 安装失败，请手动安装 Node >= 22.13 后重试"
+  node_ok || die "Node.js 安装失败，请手动安装 Node >= 20.9 后重试"
 
   if [ ! -x node_modules/.bin/next ] || [ ! -d node_modules/next ]; then
     info "安装依赖（npm ci）..."
@@ -211,11 +217,23 @@ deploy() {
     if command -v openssl >/dev/null 2>&1; then
       sed -i "s/^EMAIL_CODE_SECRET=.*/EMAIL_CODE_SECRET=$(openssl rand -hex 16)/" .env.local
     fi
-    warn "已生成 .env.local，建议编辑填入 SMTP_PASS（QQ 邮箱授权码）与 ADMIN_EMAILS："
+    warn "已生成 .env.local（内含 MySQL 连接示例），请确认 MYSQL_HOST / MYSQL_PORT /"
+    warn "MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE，并填入 SMTP_PASS 与 ADMIN_EMAILS："
     warn "  sudo vi ${APP_DIR}/.env.local"
-    warn "如需使用 Supabase 云端（多机/Serverless），请在构建前填入 NEXT_PUBLIC_SUPABASE_URL 和 NEXT_PUBLIC_SUPABASE_ANON_KEY"
   fi
   mkdir -p "$DATA_DIR"
+
+  # 建库必须在 build 之前：Next.js 构建期可能预渲染读库的页面。
+  if [ "${SKIP_DB_CHECK:-0}" != "1" ]; then
+    info "初始化 MySQL 数据库与表结构（npm run db:init）..."
+    if ! npm run db:init; then
+      die "MySQL 连接或建表失败。请检查 .env.local 的 MYSQL_* 配置：应用需要可直连的原生 MySQL TCP（host:3306），
+  HTTPS 端口转发域名通常只提供 HTTP 代理，无法承载 MySQL 协议。
+  确认后重试，或临时跳过：SKIP_DB_CHECK=1 sudo bash deploy.sh"
+    fi
+  else
+    warn "已跳过 MySQL 检查（SKIP_DB_CHECK=1），应用启动时仍需要数据库可用"
+  fi
 
   info "生产构建中（npm run build，首次约 1-3 分钟）..."
   npm run build

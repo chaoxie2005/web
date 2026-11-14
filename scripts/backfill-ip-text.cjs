@@ -1,35 +1,49 @@
-const { DatabaseSync } = require("node:sqlite");
+/* 回填 IP 详细属地文本（MySQL 版）。用法：node scripts/backfill-ip-text.cjs */
+const mysql = require("mysql2/promise");
 const { createLoader } = require("./load-ts.cjs");
 
 const loadTs = createLoader();
 const { resolveIpLocationDetail } = loadTs("lib/ip-location.ts");
-const db = new DatabaseSync(process.argv[2] ?? ".data/badminton.db");
-db.exec("PRAGMA busy_timeout = 5000");
+const { mysqlConfig } = loadTs("lib/mysql.ts");
 
-for (const table of ["thread_ip_records", "comment_ip_records"]) {
-  const rows = db.prepare(`SELECT rowid AS rid, ip FROM ${table}`).all();
-  let resolved = 0;
-  for (const row of rows) {
-    const detail = resolveIpLocationDetail(row.ip) ?? "";
-    db.prepare(`UPDATE ${table} SET ip_text = ? WHERE rowid = ?`).run(
-      detail,
-      row.rid,
+async function main() {
+  const connection = await mysql.createConnection(mysqlConfig());
+  const tables = {
+    thread_ip_records: "thread_id",
+    comment_ip_records: "comment_id",
+  };
+
+  for (const [table, primaryKey] of Object.entries(tables)) {
+    const [rows] = await connection.query(
+      `SELECT ${primaryKey} AS pk, ip FROM ${table}`,
     );
-    if (detail) resolved += 1;
+    let resolved = 0;
+    for (const row of rows) {
+      const detail = resolveIpLocationDetail(row.ip) ?? "";
+      await connection.query(
+        `UPDATE ${table} SET ip_text = ? WHERE ${primaryKey} = ?`,
+        [detail, row.pk],
+      );
+      if (detail) resolved += 1;
+    }
+    const [samples] = await connection.query(
+      `SELECT ip_text FROM ${table} WHERE ip_text <> '' LIMIT 3`,
+    );
+    console.log(
+      table,
+      "rows:",
+      rows.length,
+      "resolved:",
+      resolved,
+      "samples:",
+      samples.map((row) => row.ip_text),
+    );
   }
-  console.log(
-    table,
-    "rows:",
-    rows.length,
-    "resolved:",
-    resolved,
-    "samples:",
-    db
-      .prepare(`SELECT ip_text FROM ${table} WHERE ip_text <> '' LIMIT 3`)
-      .all()
-      .map((row) => row.ip_text),
-  );
+
+  await connection.end();
 }
 
-console.log("checkpoint:", db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").all());
-db.close();
+main().catch((error) => {
+  console.error("回填失败:", error.message);
+  process.exitCode = 1;
+});

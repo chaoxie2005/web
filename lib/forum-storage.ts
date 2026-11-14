@@ -1,35 +1,19 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { AttachmentStorageRef, ForumStorageProvider } from "@/lib/types";
 
-import { supabaseConfigured } from "@/lib/env";
-import { AppError } from "@/lib/errors";
-import { FORUM_BUCKET } from "@/lib/forum-media";
-import { supabaseAdmin } from "@/lib/supabase/admin";
-import type {
-  AttachmentStorageRef,
-  ForumStorageProvider,
-} from "@/lib/types";
-
+// 论坛图片存本地磁盘（MySQL 单机部署）。UPLOADS_PATH 可改目录。
 const UPLOAD_ROOT = process.env.UPLOADS_PATH
   ? path.resolve(process.env.UPLOADS_PATH)
   : path.join(process.cwd(), ".data", "uploads");
-
 const FORUM_UPLOAD_DIR = path.join(UPLOAD_ROOT, "forum");
 
 export function currentStorageProvider(): ForumStorageProvider {
-  return supabaseConfigured() ? "supabase" : "local";
+  return "local";
 }
 
 export function assertImageUploadConfigured(): void {
-  if (
-    currentStorageProvider() === "supabase" &&
-    !process.env.SUPABASE_SERVICE_ROLE_KEY
-  ) {
-    throw new AppError(
-      "BAD_REQUEST",
-      "图片上传暂不可用：未配置 SUPABASE_SERVICE_ROLE_KEY",
-    );
-  }
+  // 本地磁盘模式不需要额外配置。
 }
 
 function localPath(key: string): string {
@@ -40,7 +24,7 @@ function localPath(key: string): string {
 }
 
 export async function saveImageObjects(
-  provider: ForumStorageProvider,
+  _provider: ForumStorageProvider,
   keys: { main: string; thumb: string },
   files: {
     main: Buffer;
@@ -49,73 +33,29 @@ export async function saveImageObjects(
     thumbType: string;
   },
 ): Promise<void> {
-  if (provider === "local") {
-    await fs.mkdir(FORUM_UPLOAD_DIR, { recursive: true });
-    const mainPath = localPath(keys.main);
-    const thumbPath = localPath(keys.thumb);
-    await fs.writeFile(mainPath, files.main);
-    try {
-      await fs.writeFile(thumbPath, files.thumb);
-    } catch (error) {
-      await fs.unlink(mainPath).catch(() => undefined);
-      throw error;
-    }
-    return;
-  }
-
-  const admin = supabaseAdmin();
-  const bucket = admin.storage.from(FORUM_BUCKET);
-  const mainResult = await bucket.upload(keys.main, files.main, {
-    contentType: files.mainType,
-    cacheControl: "31536000",
-    upsert: false,
-  });
-  if (mainResult.error) throw new Error(mainResult.error.message);
-
-  const thumbResult = await bucket.upload(keys.thumb, files.thumb, {
-    contentType: files.thumbType,
-    cacheControl: "31536000",
-    upsert: false,
-  });
-  if (thumbResult.error) {
-    await bucket.remove([keys.main]);
-    throw new Error(thumbResult.error.message);
+  await fs.mkdir(FORUM_UPLOAD_DIR, { recursive: true });
+  const mainPath = localPath(keys.main);
+  const thumbPath = localPath(keys.thumb);
+  await fs.writeFile(mainPath, files.main);
+  try {
+    await fs.writeFile(thumbPath, files.thumb);
+  } catch (error) {
+    await fs.unlink(mainPath).catch(() => undefined);
+    throw error;
   }
 }
 
 export async function removeImageObjects(
   refs: AttachmentStorageRef[],
 ): Promise<void> {
-  const localKeys = refs
-    .filter((ref) => ref.provider === "local")
-    .map((ref) => ref.key);
-  const supabaseKeys = refs
-    .filter((ref) => ref.provider === "supabase")
-    .map((ref) => ref.key);
-
-  for (const key of localKeys) {
+  for (const ref of refs) {
+    if (ref.provider !== "local") continue;
     try {
-      await fs.unlink(localPath(key));
+      await fs.unlink(localPath(ref.key));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.error("[forum-media] 删除本地图片失败", key, error);
+        console.error("[forum-media] 删除本地图片失败", ref.key, error);
       }
-    }
-  }
-
-  if (supabaseKeys.length > 0) {
-    try {
-      const { error } = await supabaseAdmin()
-        .storage.from(FORUM_BUCKET)
-        .remove(supabaseKeys);
-      if (error) {
-        console.error("[forum-media] 删除 Storage 图片失败", error.message);
-      }
-    } catch (error) {
-      console.error(
-        "[forum-media] 删除 Storage 图片失败",
-        error instanceof Error ? error.message : error,
-      );
     }
   }
 }

@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "db:init": "node scripts/db-init.mjs",
     "db:check": "node scripts/db-init.mjs --check",
+    "mail:check": "node scripts/check-smtp.mjs",
     "test": "node --test scripts/regression.cjs",
     "smoke": "node scripts/smoke.cjs"
   },

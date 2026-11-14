@@ -27,7 +27,7 @@ function hashCode(email: string, purpose: MailPurpose, code: string): string {
         .update(`${email.trim().toLowerCase()}:${purpose}:${code}:${process.env.EMAIL_CODE_SECRET ?? "badminton-local"}`)
         .digest("hex");
 }
-export async function sendCode(email: string, purpose: MailPurpose): Promise<{
+async function sendCodeInner(email: string, purpose: MailPurpose): Promise<{
     cooldown: number;
 }> {
     const normalized = email.trim().toLowerCase();
@@ -79,6 +79,29 @@ export async function sendCode(email: string, purpose: MailPurpose): Promise<{
             : "验证码发送失败，请稍后重试", 502);
     }
     return { cooldown: RESEND_SECONDS };
+}
+
+function shortError(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    return message.replace(/\s+/g, " ").slice(0, 180);
+}
+
+/** 底层异常统一翻成用户看得懂的提示，避免页面只显示一句含糊的「验证码发送失败」。 */
+export async function sendCode(email: string, purpose: MailPurpose): Promise<{
+    cooldown: number;
+}> {
+    try {
+        return await sendCodeInner(email, purpose);
+    }
+    catch (error) {
+        if (error instanceof EmailCodeError)
+            throw error;
+        console.error("[email-codes] 发送验证码异常", error);
+        throw new EmailCodeError(
+            `验证码服务异常：${shortError(error)}。请确认 MySQL 可连且已执行 npm run db:init（需要 email_codes 表）`,
+            502,
+        );
+    }
 }
 export async function verifyCode(email: string, purpose: MailPurpose, code: string): Promise<boolean> {
     const normalized = email.trim().toLowerCase();

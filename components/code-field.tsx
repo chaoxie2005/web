@@ -37,12 +37,21 @@ export function CodeField({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, purpose }),
       });
-      const data = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        cooldown?: number;
-      };
+      let data: { error?: string; cooldown?: number } = {};
+      let isJson = true;
+      try {
+        data = (await response.json()) as typeof data;
+      } catch {
+        isJson = false;
+      }
       if (!response.ok) {
-        throw new Error(data.error || "验证码发送失败");
+        if (!isJson) {
+          throw new Error(
+            `服务无响应（HTTP ${response.status}）：通常是请求超时或网关错误，` +
+              "请在服务器上执行 bash deploy.sh logs 查看日志",
+          );
+        }
+        throw new Error(data.error || `验证码发送失败（HTTP ${response.status}）`);
       }
       setSeconds(data.cooldown || RESEND_SECONDS);
       setNotice(`验证码已发送，${CODE_TTL_MINUTES} 分钟内有效`);

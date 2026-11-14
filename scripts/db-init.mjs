@@ -8,15 +8,44 @@
  * 配置项与 lib/mysql.ts 完全一致：
  *   MYSQL_URL 或 MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD /
  *   MYSQL_DATABASE / MYSQL_SSL
+ *
+ * 前置条件：先在项目根目录执行 npm install（或 npm ci），否则找不到 mysql2。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import mysql from "mysql2/promise";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const schemaPath = path.join(root, "mysql", "schema.sql");
 const checkOnly = process.argv.includes("--check");
+
+/** mysql2 用动态 import：依赖没装时给一句人话，而不是抛一整页 ERR_MODULE_NOT_FOUND 堆栈。 */
+async function loadDriver() {
+  try {
+    const mod = await import("mysql2/promise");
+    return mod.default ?? mod;
+  } catch (error) {
+    if (error?.code === "ERR_MODULE_NOT_FOUND") {
+      throw new Error(
+        "找不到 mysql2 依赖，说明项目依赖还没装好。\n" +
+          "  请先在项目根目录执行：npm install（有 package-lock.json 时用 npm ci）\n" +
+          "  装好后再运行：npm run db:init\n" +
+          "  或者直接一键部署：sudo bash deploy.sh（脚本会自动安装依赖）",
+      );
+    }
+    throw error;
+  }
+}
+
+function assertConfigured(config) {
+  if (config.host === "your-mysql-host" || config.password === "your-password") {
+    throw new Error(
+      ".env.local 里还是模板占位符。请编辑项目根目录的 .env.local，\n" +
+        "  填好 MYSQL_HOST / MYSQL_USER / MYSQL_PASSWORD（MySQL 与应用同机时 HOST 填 127.0.0.1），\n" +
+        "  然后重新运行 npm run db:init。",
+    );
+  }
+}
 
 /** 独立脚本不会像 Next.js 那样自动加载 .env，这里补上；命令行环境变量优先。 */
 function loadEnvFiles() {
@@ -113,6 +142,8 @@ function connectionHint(config, error) {
 async function main() {
   loadEnvFiles();
   const config = readConfig();
+  assertConfigured(config);
+  const mysql = await loadDriver();
   const { database, ...serverConfig } = config;
   console.log(`[*] 连接 ${config.user}@${config.host}:${config.port} ...`);
 
@@ -149,7 +180,19 @@ async function main() {
     const statements = splitStatements(fs.readFileSync(schemaPath, "utf8"));
     let created = 0;
     for (const statement of statements) {
-      await connection.query(statement);
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        const table =
+          statement.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?([A-Za-z0-9_]+)`?/i)?.[1] ??
+          "未知";
+        throw new Error(
+          `建表失败（表 ${table}）：${error.message}\n` +
+            "  常见原因：MySQL 版本过低、CHECK 表达式引用了同一行的其它列、\n" +
+            "  外键两列的类型/字符集/排序规则不一致、或 schema.sql 不是最新版。\n" +
+            "  修好后重新运行 npm run db:init 即可，已建好的表会自动跳过。",
+        );
+      }
       created += 1;
     }
     console.log(`[✓] 已执行 ${created} 条建表语句`);

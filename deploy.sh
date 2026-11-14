@@ -227,9 +227,12 @@ deploy() {
   if [ "${SKIP_DB_CHECK:-0}" != "1" ]; then
     info "初始化 MySQL 数据库与表结构（npm run db:init）..."
     if ! npm run db:init; then
-      die "MySQL 连接或建表失败。请检查 .env.local 的 MYSQL_* 配置：应用需要可直连的原生 MySQL TCP（host:3306），
-  HTTPS 端口转发域名通常只提供 HTTP 代理，无法承载 MySQL 协议。
-  确认后重试，或临时跳过：SKIP_DB_CHECK=1 sudo bash deploy.sh"
+      die "MySQL 初始化失败，请看上面 db:init 打印的具体错误。
+  连不上：检查 .env.local 的 MYSQL_* —— 需要可原生 TCP 直连的地址（同机填 127.0.0.1），
+          HTTPS 端口转发域名只转发 HTTP，不能承载 MySQL 协议。
+  建表报错：确认 MySQL >= 8.0.16、mysql/schema.sql 是最新版（见上面失败的表名）。
+  单独诊断：npm run db:check
+  修好后重新运行本脚本；临时跳过检查：SKIP_DB_CHECK=1 sudo bash deploy.sh"
     fi
   else
     warn "已跳过 MySQL 检查（SKIP_DB_CHECK=1），应用启动时仍需要数据库可用"

@@ -106,6 +106,38 @@ MYSQL_SSL=
 **密码含 `@` 等特殊字符时必须 URL 编码（`%40`），因此推荐逐项填写**。
 逐项变量的优先级高于 `MYSQL_URL`。
 
+### `MYSQL_HOST` 到底填什么
+
+只填**纯主机名或 IP**：不要带 `https://`、不要带端口、不要带路径。取决于应用跑在哪台机器：
+
+| 场景 | `MYSQL_HOST` |
+| --- | --- |
+| 网站和 MySQL 在同一台服务器（用 `deploy.sh` 部署） | `127.0.0.1` — 推荐，3306 无需对公网开放 |
+| 网站跑在本地 Windows（双击 `启动.bat`），MySQL 在远程服务器 | 服务器**公网 IP** |
+| 网站和 MySQL 是同一内网的两台机器 | MySQL 那台的**内网 IP** |
+| 用 SSH 隧道把远程 3306 转到本地 | `127.0.0.1` |
+
+**远程直连**要服务器上三件事都就绪：
+
+1. 云厂商安全组 / `ufw` / `firewall-cmd` 放行 3306（建议只对应用服务器 IP 放行，别开 `0.0.0.0/0`）；
+2. MySQL 的 `bind-address` 不能只绑 `127.0.0.1`（`/etc/mysql/mysql.conf.d/mysqld.cnf` 或 `/etc/my.cnf`），改完重启 mysqld；
+3. 账号允许从你的 IP 登录：
+
+   ```sql
+   CREATE USER IF NOT EXISTS 'admin'@'%' IDENTIFIED BY '你的密码';
+   GRANT ALL PRIVILEGES ON badminton.* TO 'admin'@'%';
+   FLUSH PRIVILEGES;
+   ```
+
+不想把 3306 暴露到公网，就在本地建隧道，`MYSQL_HOST` 仍填 `127.0.0.1`：
+
+```bash
+ssh -L 3306:127.0.0.1:3306 root@服务器IP -N
+```
+
+在服务器上用 `ss -lntp | grep 3306` 可看监听地址，`mysql -u admin -p -e "SELECT VERSION()"` 可验证账号；
+本地/应用服务器上用 `npm run db:check` 验证连通性，通过后 `npm run db:init` 建库建表。
+
 | 命令 | 作用 |
 | --- | --- |
 | `npm run db:init` | 创建数据库（如果不存在）+ 执行 `mysql/schema.sql` 建表，可重复执行 |
@@ -125,21 +157,20 @@ SOURCE mysql/schema.sql;
 
 ### ⚠️ 关于 `https://3306-….instabox.tech` 这类地址
 
-本次提供的地址 `3306-agq5q7seuex5lvzpazfzxfaism.instabox.tech:3306` 实测结果如下：
+`instabox port publish <机器名> 3306` 生成的 `https://3306-<id>.instabox.tech` 是**给 Web 服务用的 HTTPS 反向代理**：
+浏览器请求先进 InstaBox 代理，代理再以 HTTP 转发到沙箱里的 3306 端口。它只转发 HTTP 报文，
+**不能透传 MySQL 的原生 TCP 协议**，所以 `MYSQL_HOST` 不能填这个域名，`mysql2` / DBeaver / Navicat
+也都不能拿它当主机连。实测该域名只开 443、直连 3306 超时，且返回
+`502 Bad Gateway: The sandbox service disconnected or unavailable`（沙箱 3306 上没有 HTTP 服务在应答）。
 
-- 只开放 **443**（HTTPS 代理），直连 **3306 超时**；
-- HTTPS 端点当前返回 `502 Bad Gateway: The sandbox service disconnected or unavailable`。
+正确做法：**网站和 MySQL 都在沙箱内时，`.env.local` 填 `MYSQL_HOST=127.0.0.1`**。
+要在自己电脑上用图形化工具查看这个库，用 SSH 端口转发，见下文
+「连接数据库查看数据」里的 InstaBox 端口转发说明。
 
-也就是说，**这个地址目前不能承载 MySQL 协议**，数据库服务需要先在沙箱里启动；
-即便启动，HTTP(S) 端口转发域名通常也只转发 HTTP 请求，不能透传 MySQL 的 TCP 协议。
-
-请换成以下任一种可直连的方式，再运行 `npm run db:init`：
-
-1. 数据库实例的**真实主机名 / IP + 3306**（云厂商 RDS、自建 MySQL、同机 `127.0.0.1`）；
-2. 建立一条 TCP 隧道（如 `ssh -L 3306:127.0.0.1:3306 user@host`），然后 `MYSQL_HOST=127.0.0.1`；
-3. 若服务商提供的是 HTTP SQL 网关而非原生协议，则本项目的 `mysql2` 驱动不适用，需要改数据层。
-
-代码、表结构与一键建库脚本都已就绪；**当前因为远端服务不可达，数据库还没能实际创建**。服务恢复后执行一条 `npm run db:init` 即可完成。
+> 另有 `instabox port publish <机器名> 3306 --tcp`（raw TCP，preview）会用
+> `3306-<id>.<tcp domain>:443` 暴露端口，但它要求客户端以 **TLS + SNI** 连接，
+> 标准 MySQL 驱动不发 SNI（官方建议改用 stunnel 或 `port-forward`），且该端口**强制公网、
+> 不支持 `--private`**。数据库不要用这种方式对外开放。
 
 ## 连接数据库查看数据
 
@@ -150,6 +181,64 @@ SOURCE mysql/schema.sql;
 | 用户 / 库 | `MYSQL_USER` / `MYSQL_DATABASE`（默认 `badminton`） |
 | 密码 | 见 `.env.local` 的 `MYSQL_PASSWORD` |
 | 可用工具 | `mysql` CLI、DBeaver、Navicat、DataGrip、phpMyAdmin |
+
+### 在 InstaBox 沙箱里用 DBeaver / Navicat 连接
+
+沙箱里的 MySQL 只监听沙箱内部的 `127.0.0.1:3306`，没有公网 IP。InstaBox 的 `port-forward`
+会把沙箱内**任意 TCP 服务**（官方文档明确写了 "such as a database"）映射到你本机的
+`127.0.0.1`，所以图形化工具要这样连：
+
+**1. 在自己电脑上开一条转发，这个终端窗口不要关：**
+
+```bash
+# 先装好 instabox CLI；把 dev 换成控制台里显示的机器名
+instabox port-forward dev 13306:3306
+```
+
+> 用 13306 而不是 3306，是避免和本机已装的 MySQL 抢端口；只填一个端口时
+> `instabox port-forward dev 3306` 表示本机 3306 → 沙箱 3306。
+> 转发默认只在 `127.0.0.1` 监听，只有你自己能用，按 Ctrl+C 断开。
+> 没装 CLI 时：控制台 **Connect → SSH tokens → Create token** 会给出一行
+> `ssh ibssh_…@<gateway>`，在 `ssh` 后面插入 `-N -L 13306:127.0.0.1:3306` 即可
+> （token 默认 7 天有效，等同密码，不要外传）。
+
+**2. DBeaver / Navicat 新建 MySQL 连接，填：**
+
+| 字段 | 值 |
+| --- | --- |
+| 主机 / Host | `127.0.0.1` |
+| 端口 / Port | `13306`（若前面用了单端口形式就填 `3306`） |
+| 数据库 / Database | `badminton` |
+| 用户 / 密码 | `admin` / `.env.local` 里的 `MYSQL_PASSWORD` |
+| SSL / Use SSL | **关闭**（隧道已加密，沙箱内 MySQL 是明文） |
+| DBeaver 的 SSH 选项卡 | **不要启用**（隧道已由上面的命令建好） |
+
+报 `Public Key Retrieval is not allowed` 时：DBeaver → 连接设置 → 驱动属性，把
+`allowPublicKeyRetrieval` 设为 `true`（MySQL 8 的 `caching_sha2_password` 在非 TLS 连接下需要）。
+
+只想快速看一眼，也可以直接进沙箱终端跑命令行：
+
+```bash
+instabox ssh dev
+mysql -h 127.0.0.1 -u admin -p badminton -e "SHOW TABLES;"
+```
+
+> 沙箱空闲 30 分钟会自动暂停；机器暂停 / 停止时 SSH 转发和数据库连接都会断开，
+> 重新跑一次 `instabox port-forward`（必要时先 `instabox wake dev`）即可，数据不会丢。
+> 顺带一提：项目里的 `MYSQL_HOST=127.0.0.1` 指的是**沙箱内部**的 localhost，
+> 而 DBeaver 的 `127.0.0.1:13306` 指的是**你电脑**上由转发监听的端口，两者不是同一台机器。
+
+**如果全程只用网页版、不装本地 CLI**：网页数据库工具（phpMyAdmin / Adminer / CloudBeaver 等）
+**必须和 MySQL 跑在同一个沙箱里**——从你电脑浏览器打开的公网网页工具，连不到沙箱内网的
+`127.0.0.1:3306`。可选做法：
+
+| 做法 | 怎么弄 |
+| --- | --- |
+| 控制台网页终端（最省事） | 直接敲 `mysql -h 127.0.0.1 -u admin -p badminton -e "SHOW TABLES;"`，或 `npm run db:check` |
+| 沙箱内跑网页版 DB 工具 | 起一个 Adminer / CloudBeaver 监听 8080，再 `instabox port publish <机器名> 8080`，浏览器打开生成的 HTTPS 网址；工具里服务器地址填 `127.0.0.1`、端口 `3306` |
+| 纯网页 SSH 隧道 | 控制台生成 SSH token 后用网页 SSH 客户端建 `-L` 转发；多数网页终端不支持本地端口转发，不稳妥 |
+
+> 不要为了图方便用 `--tcp` 把 3306 公开到公网，原因见上文。
 
 主要表：
 
@@ -243,6 +332,39 @@ ADMIN_EMAILS=boss@example.com,helper@example.com
 
 验证码及发送限制保存在 **MySQL `email_codes` 表**，服务重启后仍有效，多个应用实例也能共享。
 > 腾讯邮箱要求发件地址与登录账号一致，否则会被拒绝。
+
+### 验证码发送失败怎么查
+
+页面只显示「验证码发送失败」时，多半是**请求超时被网关截断**导致后端返回的不是 JSON，
+真实原因要看服务端日志。按顺序三步：
+
+1. **看日志**（点「发送验证码」的同时开一个终端）：
+
+   ```bash
+   bash deploy.sh logs        # 或 sudo journalctl -u badminton -n 80 --no-pager
+   ```
+
+   `[mailer] 验证码邮件发送失败` / `[email-codes] 发送验证码异常` 后面会打印完整错误。
+
+2. **跑配置自检**（依次测：配置填了吗 → 出站端口通吗 → 授权码对吗）：
+
+   ```bash
+   npm run mail:check                          # 只测 TCP 连接与 SMTP 登录
+   npm run mail:check -- --to=你的邮箱@qq.com   # 额外真发一封测试邮件
+   ```
+
+3. **对照结果修**：
+
+   | 提示 | 原因 / 处理 |
+   | --- | --- |
+   | `SMTP_PASS 为空` | `.env.local` 没填授权码；填完必须 `sudo bash deploy.sh restart` |
+   | `连不上 SMTP 服务器 … ETIMEDOUT / ECONNREFUSED` | 沙箱封了出站 465；改 `SMTP_PORT=587`（QQ 支持 STARTTLS，代码自动切换），重启后再测；仍不通需服务商放行或改用 HTTPS 邮件 API |
+   | `SMTP 登录被拒绝 / 535` | 授权码错误、POP3/SMTP 服务没开、或 `SMTP_USER` 与授权码邮箱不一致 |
+   | `发件人被拒 / 553` | `SMTP_FROM` 里的邮箱必须和 `SMTP_USER` 一致 |
+   | `验证码服务异常 … email_codes` | 表没建好，执行 `npm run db:init` |
+
+> 改完 `.env.local` **必须重启服务**：`sudo bash deploy.sh restart`（Next.js 只在启动时读环境变量）。
+> 浏览器能打开网页 ≠ 服务器能连 465/587：一个是入站 HTTPS，一个是出站 SMTP，互不相干。
 
 ## 部署（Windows 本机一键启动）
 
@@ -355,6 +477,7 @@ web/
 ├─ mysql/schema.sql             # MySQL 表结构（显式外键级联）
 ├─ scripts/
 │  ├─ db-init.mjs               # 一键建库建表 / 连通性检查
+│  ├─ check-smtp.mjs            # 邮件配置自检（端口 / 登录 / 发信）
 │  └─ backfill-ip-text.cjs      # 历史 IP 属地回填
 ├─ deploy.sh                    # Linux 一键部署 + systemd
 ├─ 启动.bat / 开发模式.bat       # Windows 一键启动 / 开发模式
@@ -368,6 +491,7 @@ web/
 npm run typecheck    # TypeScript 类型检查
 npm run db:check     # MySQL 连通性 + 版本
 npm run db:init      # 建库建表（可重复执行）
+npm run mail:check   # SMTP 出站端口 + 授权码登录自检
 npm run build        # 生产构建
 ```
 
@@ -383,7 +507,8 @@ npm run build        # 生产构建
 - 所有 SQL 都使用参数化占位符，不拼接用户输入。
 - 本地模式没有真实鉴权（cookie 里只是用户 id），**不要直接部署到公网供陌生人使用**；
   公网使用请自行接入正式认证（如 OAuth / JWT）。
-- `.env.local` / `.env.example` 含数据库密码，**不要提交到公开仓库**。
+- `.env.local` 含数据库密码，**不要提交到公开仓库**；`.env.example` 会被提交，里面只能放占位符。
+  用 SSH token / 转发连数据库时同理：token 等同于密码，用完可在控制台 revoke。
 
 ## 下一步
 

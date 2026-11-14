@@ -9,8 +9,11 @@
 -- 或用项目自带脚本自动完成（推荐）：node scripts/db-init.mjs
 --
 -- 脚本可重复执行：所有表都是 CREATE TABLE IF NOT EXISTS，已有数据不会被覆盖。
--- 注意：MySQL 会「忽略」列定义里内联的 REFERENCES，因此所有级联删除都用
--- 表级 FOREIGN KEY 显式声明，缺了它们删帖子/删用户会留下孤儿记录。
+-- 注意 1：MySQL 会「忽略」列定义里内联的 REFERENCES，因此所有级联删除都用
+--         表级 FOREIGN KEY 显式声明，缺了它们删帖子/删用户会留下孤儿记录。
+-- 注意 2：MySQL（含 8.4）的 CHECK 表达式**不能引用同一行的其它列**，否则报
+--         "Column check constraint ... references other column"。这类业务规则
+--         （joined_count <= spots_total、图片只挂帖子或评论之一）由应用层校验。
 
 CREATE TABLE IF NOT EXISTS users (
   id VARCHAR(255) PRIMARY KEY,
@@ -122,7 +125,8 @@ CREATE TABLE IF NOT EXISTS meetup_posts (
   game_type VARCHAR(255) NOT NULL CHECK (game_type IN ('singles', 'doubles')),
   skill_level VARCHAR(255) NOT NULL CHECK (skill_level IN ('不限', '入门', '中级', '进阶')),
   spots_total INT NOT NULL CHECK (spots_total BETWEEN 1 AND 30),
-  joined_count INT NOT NULL DEFAULT 0 CHECK (joined_count >= 0 AND joined_count <= spots_total),
+  -- MySQL 8.4 的 CHECK 不允许引用同一行的其它列；joined_count <= spots_total 由应用层校验。
+  joined_count INT NOT NULL DEFAULT 0 CHECK (joined_count >= 0),
   fee_note VARCHAR(255) NOT NULL DEFAULT '' CHECK (CHAR_LENGTH(fee_note) <= 100),
   is_closed INT NOT NULL DEFAULT 0,
   created_at VARCHAR(32) NOT NULL,
@@ -184,7 +188,7 @@ CREATE TABLE IF NOT EXISTS forum_attachments (
   thumb_height INT NOT NULL,
   sort_order INT NOT NULL DEFAULT 0,
   created_at VARCHAR(32) NOT NULL,
-  CHECK (NOT (thread_id IS NOT NULL AND comment_id IS NOT NULL)),
+  -- thread_id / comment_id 二选一由应用层保证（MySQL CHECK 不能跨列引用）。
   UNIQUE KEY uq_forum_attachments_key (storage_provider, storage_key),
   KEY idx_forum_attachments_thread (thread_id),
   KEY idx_forum_attachments_comment (comment_id),

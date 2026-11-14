@@ -219,7 +219,50 @@ Vercel 等无持久磁盘的 Serverless 部署需要另接共享验证码存储�
 - 应用运行时使用 WAL 模式，建议只读查看；需要直接改数据时先停掉服务
 - 备份时先停止服务，或同时复制 `badminton.db`、`badminton.db-wal`、`badminton.db-shm`
 
-## 部署（无服务器）
+## 部署（Linux 服务器一键部署）
+
+适合自有 Linux 服务器（Ubuntu / Debian / CentOS 均可）的单机部署，
+使用本地 SQLite 存储，无需 Supabase。
+
+1. 服务器上拉取代码（`web/` 目录）：
+
+   ```bash
+   git clone <你的仓库地址> badminton
+   cd badminton/web
+   ```
+
+2. 一键部署（脚本自动安装 Node 24、依赖，生产构建，注册 systemd 服务并开机自启）：
+
+   ```bash
+   sudo bash deploy.sh
+   ```
+
+3. 配置环境变量（QQ 邮箱验证码、管理员邮箱）后重启：
+
+   ```bash
+   sudo vi .env.local   # 填 SMTP_PASS（QQ 邮箱授权码）、ADMIN_EMAILS
+   sudo bash deploy.sh restart
+   ```
+
+4. 浏览器 / 手机打开 `http://服务器IP:3000` 即可。
+   打不开时检查云厂商安全组 / 防火墙是否放行 3000 端口。
+
+日常运维：
+
+| 命令 | 作用 |
+| --- | --- |
+| `sudo bash deploy.sh status` | 查看运行状态 |
+| `bash deploy.sh logs` | 跟踪日志 |
+| `sudo bash deploy.sh restart` | 重启 |
+| `sudo bash deploy.sh stop` | 停止 |
+| `sudo bash deploy.sh uninstall` | 移除 systemd 服务 |
+
+> 要求 Node.js ≥ 22.13（应用使用 `node:sqlite`），缺 Node 时脚本会自动装 Node 24。
+> 数据存在 `web/.data/badminton.db`（SQLite），备份时同时复制
+> `badminton.db` / `-wal` / `-shm` 三个文件。
+> 邮件验证码也存本机 SQLite，本部署方式只适合单机、单实例运行。
+
+## 部署（无服务器 / Vercel + Supabase）
 
 > 当前邮件验证码采用本机 SQLite，以下部署方式还需补充共享验证码存储。
 > 本次轻量修复面向有持久磁盘的单机、单实例运行。

@@ -180,29 +180,56 @@ SOURCE mysql/schema.sql;
 | Host / Port | 见 `.env.local` 的 `MYSQL_HOST` / `MYSQL_PORT` |
 | 用户 / 库 | `MYSQL_USER` / `MYSQL_DATABASE`（默认 `badminton`） |
 | 密码 | 见 `.env.local` 的 `MYSQL_PASSWORD` |
-| 可用工具 | `mysql` CLI、DBeaver、Navicat、DataGrip、phpMyAdmin |
+| 可用工具 | `mysql` CLI、DBX、DBeaver、Navicat、DataGrip、phpMyAdmin |
 
-### 在 InstaBox 沙箱里用 DBeaver / Navicat 连接
+### 在 InstaBox 沙箱里用 DBX / DBeaver / Navicat 连接
+
+> **用哪个软件都行**：下面以 DBeaver 举例，但 DBX、Navicat、MySQL Workbench、HeidiSQL、DataGrip 等
+> 任何能填「主机 + 端口 + 用户 + 密码」的 MySQL 客户端都适用 —— SSH 隧道是在**操作系统层面**开的，
+> 客户端只需要连本机的 `127.0.0.1:13306`，填的值完全一样，只是界面字段名称不同。
+>
+> 注意区分 **DBX 桌面版**（装在你电脑上，可用）与 **DBX Web / Docker 自托管版**（跑在别的服务器上，
+> 它看到的 `127.0.0.1` 是它自己，连不到你电脑的隧道端口）。Web 版要用，得把 DBX 服务端也部署进
+> 同一个沙箱，再 `instabox port publish <机器名> <DBX端口>` 生成 HTTPS 网址打开。
+>
+> DBX 自带 SSH 隧道 / 代理配置，但 InstaBox 的 SSH 登录用的是一次性 token + 短期证书（不是普通密码），
+> 在客户端里填容易卡住；先用 PowerShell 把隧道开好、软件里只填本地端口最稳。
 
 沙箱里的 MySQL 只监听沙箱内部的 `127.0.0.1:3306`，没有公网 IP。InstaBox 的 `port-forward`
 会把沙箱内**任意 TCP 服务**（官方文档明确写了 "such as a database"）映射到你本机的
 `127.0.0.1`，所以图形化工具要这样连：
 
-**1. 在自己电脑上开一条转发，这个终端窗口不要关：**
+**1. 在自己电脑上开一条转发，这个窗口不要关。二选一：**
+
+**方式 A：不装任何软件（推荐，用 Windows 自带的 OpenSSH）**
+
+控制台 → 机器 → **Connect → SSH tokens → Create token**，会给你一整行，形如：
 
 ```bash
-# 先装好 instabox CLI；把 dev 换成控制台里显示的机器名
-instabox port-forward dev 13306:3306
+ssh -p <端口> ibssh_xxxx@<网关地址>
+```
+
+**保留这一行的全部参数**，只在 `ssh` 后面插入 `-N -L 13306:127.0.0.1:3306`：
+
+```bash
+ssh -N -L 13306:127.0.0.1:3306 -p <端口> ibssh_xxxx@<网关地址>
+```
+
+首次连接会问是否信任网关主机密钥，输 `yes`。`-N` 表示不开远程 shell、只做转发；窗口保持开着即可。
+token 默认 7 天有效（可设更长 / `--ttl never`），**等同密码**，别外传，泄露就在控制台 revoke。
+官方文档说明 SSH 网关支持本地端口转发（不支持远程转发 / agent forwarding）。
+
+**方式 B：装 InstaBox CLI 后一行搞定**
+
+```bash
+instabox port-forward <机器名> 13306:3306
 ```
 
 > 用 13306 而不是 3306，是避免和本机已装的 MySQL 抢端口；只填一个端口时
-> `instabox port-forward dev 3306` 表示本机 3306 → 沙箱 3306。
+> `instabox port-forward <机器名> 3306` 表示本机 3306 → 沙箱 3306。
 > 转发默认只在 `127.0.0.1` 监听，只有你自己能用，按 Ctrl+C 断开。
-> 没装 CLI 时：控制台 **Connect → SSH tokens → Create token** 会给出一行
-> `ssh ibssh_…@<gateway>`，在 `ssh` 后面插入 `-N -L 13306:127.0.0.1:3306` 即可
-> （token 默认 7 天有效，等同密码，不要外传）。
 
-**2. DBeaver / Navicat 新建 MySQL 连接，填：**
+**2. 在数据库软件里新建 MySQL 连接（DBX / DBeaver / Navicat 同），填：**
 
 | 字段 | 值 |
 | --- | --- |
@@ -211,10 +238,21 @@ instabox port-forward dev 13306:3306
 | 数据库 / Database | `badminton` |
 | 用户 / 密码 | `admin` / `.env.local` 里的 `MYSQL_PASSWORD` |
 | SSL / Use SSL | **关闭**（隧道已加密，沙箱内 MySQL 是明文） |
-| DBeaver 的 SSH 选项卡 | **不要启用**（隧道已由上面的命令建好） |
+| 软件自带的 SSH / 隧道选项卡 | **不要启用**（隧道已由上面的命令建好） |
 
-报 `Public Key Retrieval is not allowed` 时：DBeaver → 连接设置 → 驱动属性，把
-`allowPublicKeyRetrieval` 设为 `true`（MySQL 8 的 `caching_sha2_password` 在非 TLS 连接下需要）。
+**为什么不能直接填 `3306-….instabox.tech`**：那是 `port publish` 生成的 HTTPS 反向代理，只转发 HTTP
+报文；MySQL 是原生 TCP，DBeaver 拿它当主机必然失败（实测 3306 超时、HTTPS 返回 502）。
+`port publish --tcp` 的 raw TCP 端口要求客户端 TLS + SNI，标准 MySQL 驱动不发 SNI，而且**强制公网、
+不能设 private**，不适合数据库。
+
+**连不上时按顺序查：**
+
+1. 转发窗口还开着吗？Windows 上 `netstat -ano | findstr 13306` 应看到 `127.0.0.1:13306` 处于 LISTENING；
+2. 沙箱是不是空闲 30 分钟被自动暂停了？在控制台唤醒，或 `instabox wake <机器名>`；
+3. 在沙箱内跑 `npm run db:check`，确认 `admin@127.0.0.1:3306` 本身可连；
+4. 报 `Public Key Retrieval is not allowed` → 连接设置 → 高级 / 驱动属性 →
+   `allowPublicKeyRetrieval=true`（MySQL 8 的 `caching_sha2_password` 在非 TLS 连接下需要）；
+5. 报 `Access denied` → 账号密码以 `.env.local` 为准，先在沙箱内 `mysql -u admin -p` 验证。
 
 只想快速看一眼，也可以直接进沙箱终端跑命令行：
 
@@ -263,6 +301,47 @@ mysqldump -h "$MYSQL_HOST" -P 3306 -u admin -p \
 
 恢复：`mysql -h ... -u admin -p badminton < backup.sql`。
 图片和录像不在库里，备份时另外复制 `.data/uploads/`（可用 `UPLOADS_PATH` 改目录）。
+
+### 让邮箱验证码真正能发出去（走 443 的邮件 API）
+
+既然平台只放行 80/443 出站，就把发信从 SMTP 换成 REST API。代码已内置 Brevo / Resend / 自建中继三种，
+**不用改代码，只填三个环境变量**：
+
+```bash
+MAIL_PROVIDER=brevo
+MAIL_API_KEY=你的-v3-API-Key
+MAIL_FROM=羽球局 <你已验证的发件邮箱@qq.com>
+```
+
+填了 `MAIL_API_KEY` 后 `sendVerificationMail()` 自动走 HTTPS（请求体和认证头由 `lib/mailer.ts`
+按服务商构造），留空则仍走原来的 SMTP。改完 `sudo bash deploy.sh restart`，自检：
+
+```bash
+npm run mail:check -- --to=3320841884@qq.com
+```
+
+`mail:check` 会自动识别当前是 API 还是 SMTP 模式：API 模式下测接口的 443 连通性，带 `--to=`
+时真发一封测试邮件，并把 401 / 400 / 429 翻成中文原因。
+
+**Brevo 开通步骤**（免费 300 封/天，不要信用卡、**不需要自有域名**）：
+
+1. 注册 brevo.com；
+2. **Settings → Senders & IP → Senders → Add a sender**，填一个你能收信的邮箱，去该邮箱点验证链接。
+   跳过这步会报 `400 sender not allowed`；
+3. **SMTP & API → API Keys** 创建 **v3 API Key**（不是 SMTP key），只显示一次，立刻复制；
+4. 填上面三个变量并重启服务。
+
+| 通道 | `MAIL_PROVIDER` | 免费额度 | 要自有域名吗 | 说明 |
+| --- | --- | --- | --- | --- |
+| **Brevo（推荐）** | `brevo` | 300 封/天 | 不需要，验证单个发件邮箱即可 | 注册最简单，可发给任意收件人；免费版发件人可能显示为 `@brevosend.com` |
+| Resend | `resend` | 100 封/天、3000 封/月 | 发给别人需要 | `onboarding@resend.dev` 只能发给注册 Resend 时用的那个邮箱 |
+| 腾讯云 SES | 暂未内置 | 1000 封（永久额度） | 需要 + 实名 + DNS 验证 | 国内 / QQ 邮箱送达最好，但 TC3 签名接入复杂 |
+| 自建中继 | `generic` | 看自己 | 不需要 | 另填 `MAIL_API_URL`；接口按 Resend 格式收 JSON + `Authorization: Bearer <key>` |
+
+> `generic` 适合在一台能连 QQ SMTP 的机器上跑中继、继续用原来的 QQ 邮箱授权码发信，
+> 但那台机器必须通过一个 HTTPS 地址暴露给沙箱，而且要常开。
+>
+> 安全提醒：`MAIL_API_KEY` 等同密码，只放在被忽略的 `.env.local` 里，不要写进 `.env.example` 或提交到仓库。
 
 ## 评论增强（点赞 / 排序 / 举报 / 内容治理）
 
@@ -320,15 +399,19 @@ ADMIN_EMAILS=boss@example.com,helper@example.com
   但不能编辑他人内容，记分牌仍只有创建者可以操作。
 - 修改 `ADMIN_EMAILS` 后需要重启服务生效；后台授权的管理员写在 MySQL `users.is_admin` 里，不需要重启。
 
-## 邮件验证码（QQ 邮箱）
+## 邮件验证码
 
-注册和重置密码都通过 QQ 邮箱发送验证码：
+注册和重置密码都要发一封验证码邮件。项目支持**两条通道**，填了 `MAIL_API_KEY` 就自动走 HTTPS 邮件 API，
+否则走传统 SMTP；只放行 443 的环境（如 InstaBox 沙箱）必须用前者，
+见下文「让邮箱验证码真正能发出去」。
+
+SMTP 通道（QQ 邮箱）：
 
 1. 登录 QQ 邮箱 → **设置 → 账户** → 开启 **POP3/SMTP 服务**。
 2. 按提示生成 **授权码**（不是 QQ 登录密码）。
 3. 在 `.env.local` 中填写 `SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM`。
 
-重启服务。验证码 10 分钟有效，60 秒内不能重复发送，同一邮箱每种用途每小时最多 5 次；输错 5 次后失效，验证成功后只能使用一次。
+改完配置都要重启服务。验证码 10 分钟有效，60 秒内不能重复发送，同一邮箱每种用途每小时最多 5 次；输错 5 次后失效，验证成功后只能使用一次。
 
 验证码及发送限制保存在 **MySQL `email_codes` 表**，服务重启后仍有效，多个应用实例也能共享。
 > 腾讯邮箱要求发件地址与登录账号一致，否则会被拒绝。
@@ -383,6 +466,10 @@ npm run mail:check
 
 ### 出站 SMTP 被彻底封死时
 
+**实测（InstaBox 沙箱）**：`IPv4-465 / IPv6-465 / 587 / 25` 全部 `ECONNREFUSED`，`qq.com:443` 通，
+且环境里没有 `HTTP_PROXY` —— 平台只放行 80/443 出站，SMTP 在本环境不可能走通。
+此时 `SMTP_PORT=587`、`SMTP_PROXY`、`SMTP_FORCE_IPV4`、换授权码都无效，不要在端口和授权码上反复试。
+
 有些沙箱只放行 80/443，465 / 587 / 25 全被拒绝，这时在本环境里邮箱验证码就是发不出去，二选一：
 
 | 方案 | 说明 |
@@ -392,6 +479,13 @@ npm run mail:check
 
 > `admin:create` 对已存在的同邮箱账号是「重置密码 + 设为管理员」，不会重复建号；
 > 也可加 `--password=自定义密码`。别把生成的密码贴到聊天 / 日志里。
+> 登录后到 `/me/password` 把随机密码改成自己好记的即可。
+>
+> 暂时不想同步新脚本时，也可以在网页终端直接执行一条等价的内联命令（用已装好的 `mysql2`）：
+>
+> ```bash
+> node -e "const m=require('mysql2/promise'),c=require('crypto'),f=require('fs');const e={};for(const l of f.readFileSync('.env.local','utf8').split(/\r?\n/)){const t=l.trim(),i=t.indexOf('=');if(i<=0||t[0]==='#')continue;e[t.slice(0,i).trim()]=t.slice(i+1).trim()};(async()=>{const db=await m.createConnection({host:e.MYSQL_HOST,port:+e.MYSQL_PORT||3306,user:e.MYSQL_USER,password:e.MYSQL_PASSWORD,database:e.MYSQL_DATABASE});const email='你的邮箱@qq.com';const pwd=c.randomBytes(9).toString('base64url');const salt=c.randomBytes(16).toString('hex');const hash=salt+':'+c.scryptSync(pwd,salt,64).toString('hex');const[r]=await db.query('SELECT id FROM users WHERE email=?',[email]);if(r.length)await db.query('UPDATE users SET password_hash=?,is_admin=1,is_guest=0 WHERE id=?',[hash,r[0].id]);else await db.query('INSERT INTO users(id,email,name,is_guest,is_admin,password_hash,created_at)VALUES(?,?,?,0,1,?,?)',[c.randomUUID(),email,'管理员',hash,new Date().toISOString()]);console.log('管理员已就绪 邮箱:',email,' 密码:',pwd,'(只显示一次)');await db.end()})().catch(x=>{console.error('失败:',x.message);process.exit(1)})"
+> ```
 
 ## 部署（Windows 本机一键启动）
 

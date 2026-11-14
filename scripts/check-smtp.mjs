@@ -124,8 +124,116 @@ async function suggestBlocked(proxy, host, port) {
   console.error("  4) 浏览器能打开网页 ≠ 服务器能连 465/587：一个是入站 HTTPS，一个是出站 SMTP。");
 }
 
+function explainApiError(status, body) {
+  const detail = body.replace(/\s+/g, " ").slice(0, 220) || "（无响应体）";
+  if (status === 401 || status === 403)
+    return `API Key 无效或权限不足：${detail}。Brevo 要用 v3 API Key（不是 SMTP key）；复制时别带空格。`;
+  if (status === 400 || status === 422)
+    return `发件人或参数被拒：${detail}。Brevo 的 MAIL_FROM 邮箱必须先在 Senders 里点过验证链接；Resend 的 onboarding@resend.dev 只能发给注册邮箱。`;
+  if (status === 429)
+    return `触发限流 / 当日额度用尽：${detail}。Brevo 免费 300 封/天，Resend 免费 100 封/天。`;
+  return `HTTP ${status}：${detail}`;
+}
+
+/** 配置了 MAIL_API_KEY 时，自检改测 HTTPS 邮件 API（只放行 443 的环境走这条）。 */
+async function checkHttpMode(to) {
+  const rawProvider = (process.env.MAIL_PROVIDER || "resend").trim().toLowerCase();
+  const provider =
+    rawProvider === "brevo" || rawProvider === "generic" ? rawProvider : "resend";
+  const defaults = {
+    brevo: "https://api.brevo.com/v3/smtp/email",
+    resend: "https://api.resend.com/emails",
+    generic: "",
+  };
+  const url = process.env.MAIL_API_URL?.trim() || defaults[provider];
+  const key = process.env.MAIL_API_KEY?.trim() || "";
+  const fromRaw =
+    process.env.MAIL_FROM?.trim() ||
+    (provider === "resend" ? "羽球局 <onboarding@resend.dev>" : "");
+
+  console.log("邮件 API 自检（HTTPS 通道）");
+  console.log(line);
+  console.log(`  服务商  : ${provider}`);
+  console.log(`  接口    : ${url || "未填 MAIL_API_URL"}`);
+  console.log(`  发件人  : ${fromRaw || "未填 MAIL_FROM"}`);
+  console.log(`  API Key : ${key ? `已填（${mask(key)}）` : "未填写"}`);
+  console.log(line);
+
+  if (!url || !fromRaw) {
+    console.error("✗ 配置不完整：generic 必须填 MAIL_API_URL；brevo 必须填 MAIL_FROM（后台已验证的 sender）");
+    process.exitCode = 1;
+    return;
+  }
+
+  const target = new URL(url);
+  const port = Number(target.port) || (target.protocol === "https:" ? 443 : 80);
+  process.stdout.write(`[1/2] 出站 TCP ${target.hostname}:${port} ... `);
+  const probe = await tcpProbe(target.hostname, port);
+  console.log(probe.ok ? "通" : `不通（${probe.code}）`);
+  if (!probe.ok) {
+    console.error(`✗ 连不上 ${target.hostname}:${port}。本环境实测 443 是通的，检查 MAIL_API_URL 是否写错。`);
+    process.exitCode = 1;
+    return;
+  }
+
+  if (!to) {
+    console.log("[2/2] 跳过实际发信（加 --to=收件邮箱 可真发一封测试邮件）");
+    console.log("");
+    console.log("✓ 通道可达。网页点「发送验证码」就是走这里；出错时看 bash deploy.sh logs");
+    return;
+  }
+
+  const subject = "【羽球局】发信通道自检";
+  const text = "这封邮件用于验证服务器上的 HTTPS 发信通道，收到即表示验证码可以正常发送。";
+  let headers;
+  let body;
+  if (provider === "brevo") {
+    const matched = fromRaw.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+    headers = { "Content-Type": "application/json", "api-key": key, accept: "application/json" };
+    body = {
+      sender: {
+        name: matched?.[1]?.trim() || "羽球局",
+        email: (matched?.[2] || fromRaw).trim(),
+      },
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+    };
+  } else {
+    headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}` };
+    body = { from: fromRaw, to: [to], subject, text };
+  }
+
+  process.stdout.write(`[2/2] 发送测试邮件到 ${to} ... `);
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const responseText = await response.text().catch(() => "");
+    if (!response.ok) {
+      console.log(`失败（HTTP ${response.status}）`);
+      console.error("  " + explainApiError(response.status, responseText));
+      process.exitCode = 1;
+      return;
+    }
+    console.log("已发出，请查收（含垃圾箱）");
+  } catch (error) {
+    console.log(`失败（${brief(error)}）`);
+    console.error("  HTTPS 出站异常，检查服务器 443 是否放行、MAIL_API_URL 是否正确。");
+    process.exitCode = 1;
+  }
+}
+
 async function main() {
   loadEnvFiles();
+  if (process.env.MAIL_API_KEY?.trim()) {
+    return checkHttpMode(
+      process.argv.find((item) => item.startsWith("--to="))?.slice(5),
+    );
+  }
   if (process.env.SMTP_FORCE_IPV4 === "1" || process.env.SMTP_FORCE_IPV4 === "true") {
     dns.setDefaultResultOrder("ipv4first");
   }

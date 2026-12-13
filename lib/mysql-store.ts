@@ -416,15 +416,15 @@ export async function devSetUserAdmin(
   });
 }
 
-export async function devListBoards(ownerId: string): Promise<BoardRecord[]> {
+export async function devListBoards(ownerId: string, limit: 3 | 60 = 60): Promise<BoardRecord[]> {
   return withLock(async () => {
     const rows = await getDb()
       .prepare(
         `SELECT * FROM boards
          WHERE owner_id = ? AND archived_at IS NULL
-         ORDER BY updated_at DESC LIMIT 60`,
+         ORDER BY updated_at DESC LIMIT ?`,
       )
-      .all(ownerId) as unknown as BoardRow[];
+      .all(ownerId, limit) as unknown as BoardRow[];
     return rows.map(toBoard);
   });
 }

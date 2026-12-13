@@ -11,12 +11,12 @@ export const metadata: Metadata = {
     template: "%s · 羽球局",
   },
   description:
-    "羽毛球记分与大屏工具：21 分制自动结算、红黄牌、一键撤回，手机当遥控器，大屏看比分。",
+    "羽毛球记分与大屏工具：21 分制自动结算、红黄牌、一键撤回，大屏同步比分，多机位慢放复核。",
   applicationName: "羽球局",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#04100b",
+  themeColor: "#071524",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",

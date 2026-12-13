@@ -10,7 +10,7 @@ export default async function NewBoardPage() {
   await requireUser("/boards/new");
 
   return (
-    <div className="shell max-w-2xl py-8 sm:py-10">
+    <div className="shell max-w-2xl py-5 sm:py-10">
       <Link
         href="/boards"
         className="inline-flex items-center gap-1.5 text-xs text-fog transition hover:text-chalk"
@@ -19,7 +19,7 @@ export default async function NewBoardPage() {
         返回记分牌列表
       </Link>
 
-      <h1 className="mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
+      <h1 className="court-heading mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
         开一块新记分牌
       </h1>
       <p className="mt-2 text-xs text-fog">

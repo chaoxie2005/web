@@ -17,9 +17,9 @@ export default async function ForumPage({
   const threads = await listThreads(keyword);
 
   return (
-    <div className="shell py-8 sm:py-10">
+    <div className="shell py-5 sm:py-10">
       <div>
-        <h1 className="text-2xl font-black tracking-tight sm:text-3xl text-chalk">
+        <h1 className="court-heading text-2xl font-black tracking-tight sm:text-3xl text-chalk">
           球友论坛
         </h1>
         <p className="mt-2 text-xs text-fog">

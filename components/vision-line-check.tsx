@@ -7,8 +7,13 @@ import { findMovingShuttleCandidate } from "@/lib/vision-image";
 
 const STEPS = ["边线起点", "边线终点", "场内参考点", "球的疑似落点"];
 
-export function VisionLineCheck({ src, onCall }: { src: string; onCall: (call: LineCall) => void }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+export function VisionLineCheck({ src, onCall, videoRef, onError, onLoadedMetadata }: {
+  src: string;
+  onCall: (call: LineCall) => void;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  onError: () => void;
+  onLoadedMetadata: () => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [points, setPoints] = useState<VisionPoint[]>([]);
   const [captured, setCaptured] = useState(false);
@@ -113,7 +118,7 @@ export function VisionLineCheck({ src, onCall }: { src: string; onCall: (call: L
 
   return (
     <div className="space-y-3">
-      <video ref={videoRef} src={src} controls playsInline preload="metadata" className="w-full rounded-xl bg-black" aria-label="争议球录像" />
+      <video ref={videoRef} onError={onError} onLoadedMetadata={onLoadedMetadata} src={src} controls playsInline preload="metadata" className="w-full rounded-xl bg-black" aria-label="争议球录像" />
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={capture} className="btn btn-ghost btn-sm">暂停在落地帧并标记</button>
         {captured && <button type="button" onClick={() => { setPoints([]); setCall(null); setAutoMessage(""); onCall("uncertain"); draw([]); }} className="btn btn-ghost btn-sm">重新标记</button>}

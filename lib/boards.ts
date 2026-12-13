@@ -6,8 +6,8 @@ function toSnapshot(board: BoardRecord): BoardSnapshot {
     const { ownerId: _ownerId, ...snapshot } = board;
     return snapshot;
 }
-export async function listMyBoards(ownerId: string): Promise<BoardSnapshot[]> {
-    const boards = await devListBoards(ownerId);
+export async function listMyBoards(ownerId: string, limit: 3 | 60 = 60): Promise<BoardSnapshot[]> {
+    const boards = await devListBoards(ownerId, limit);
     return boards.map(toSnapshot);
 }
 export const BOARD_PAGE_SIZE = 12;

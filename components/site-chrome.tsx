@@ -47,19 +47,19 @@ export function SiteChrome({
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
 
-  const hideBottomNav = pathname.startsWith("/login");
+  const hideBottomNav = pathname.startsWith("/login") || /^\/boards\/(?!new|review|deleted|archive)[^/]+(?:\/vision\/camera)?\/?$/.test(pathname);
 
   return (
     <div className="flex min-h-dvh flex-col">
       <NavigationProgress />
       <header
         style={{ viewTransitionName: "site-header" }}
-        className="sticky top-0 z-40 border-b border-line/70 bg-ink/90 shadow-sm backdrop-blur-xl"
+        className="site-navigation sticky top-0 z-40 border-b border-line/70 bg-ink/90 shadow-sm backdrop-blur-sm"
       >
-        <div className="shell flex h-16 items-center justify-between gap-4">
-          <div className="flex items-center gap-8">
+        <div className="shell flex h-16 items-center justify-between gap-2">
+          <div className="flex items-center gap-4">
             <Logo />
-            <nav className="hidden items-center gap-1.5 md:flex">
+            <nav className="hidden items-center gap-1 lg:flex">
               {nav.map((item) => (
                 <Link
                   key={item.href}
@@ -82,7 +82,7 @@ export function SiteChrome({
             <Link
               href={user ? "/calendar" : "/login?next=/calendar"}
               transitionTypes={["page-nav"]}
-              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-semibold md:hidden ${
+              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-semibold lg:hidden ${
                 isActive("/calendar")
                   ? "border-volt/60 bg-volt/15 text-volt"
                   : "border-line bg-court-900/60 text-fog hover:text-chalk"
@@ -94,7 +94,7 @@ export function SiteChrome({
             {!pathname.startsWith("/boards") && (
               <Link
                 href={user ? "/boards/new" : "/login?next=/boards/new"}
-                className="btn btn-primary btn-sm hidden sm:inline-flex"
+                className="btn btn-primary btn-sm hidden xl:inline-flex"
               >
                 <IconPlus className="h-4 w-4" />
                 新建记分牌
@@ -111,7 +111,7 @@ export function SiteChrome({
         </div>
       </header>
 
-      <main id="main-content" className="flex-1 pb-24 md:pb-12">{children}</main>
+      <main id="main-content" className="flex-1 pb-24 lg:pb-12">{children}</main>
 
       <footer className="border-t border-line/60 py-8">
         <div className="shell flex items-center justify-center text-center">
@@ -126,7 +126,7 @@ export function SiteChrome({
       {!hideBottomNav && (
         <nav
           style={{ viewTransitionName: "site-bottom-nav" }}
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-line/70 bg-ink/90 pb-[env(safe-area-inset-bottom)] shadow-lg backdrop-blur-xl md:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-line/70 bg-ink/90 pb-[env(safe-area-inset-bottom)] shadow-lg backdrop-blur-sm lg:hidden"
         >
           <div
             className={`mx-auto grid max-w-md ${

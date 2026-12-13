@@ -1,6 +1,4 @@
-// ⚠️ 遗留脚本：基于旧 SQLite 单机版（lib/dev-store.ts + node:sqlite），
-// 迁移到 MySQL 后暂不可用。当前校验请用：npm run typecheck / db:check / build。
-// 待改写为「启动临时 MySQL 测试库 + 异步断言」后再启用 npm run smoke。
+// The previous SQLite-only smoke suite is available via --legacy.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -20,7 +18,8 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = "";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "";
 process.env.SMTP_PASS = "";
 const loadTs = createLoader();
-const storage = loadTs("lib/dev-store.ts");
+const legacy = process.argv.includes("--legacy");
+const storage = legacy ? loadTs("lib/dev-store.ts") : null;
 const { deriveState, getAgreementOutcome } = loadTs("lib/scoring.ts");
 
 async function freePort() {
@@ -723,7 +722,101 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+// Exercise route handlers against an isolated SQL fixture. Never connect to the configured MySQL instance.
+async function matchSmoke() {
+  process.env.NODE_ENV = "production";
+  process.env.MYSQL_HOST = "127.0.0.1";
+  process.env.MYSQL_PORT = "1";
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE users(id, name, email, is_guest, is_admin);
+    INSERT INTO users VALUES ('tester','球友',null,1,0);
+    CREATE TABLE boards(id,owner_id,name,player_a,player_b,target_score,best_of,first_server,events,created_at,updated_at,archived_at);
+    INSERT INTO boards VALUES ('demo','tester','周末友谊赛','林羽','陈晨',21,3,'A','[]','2026-01-01','2026-01-01',null);
+    CREATE TABLE vision_sessions(id,board_id,owner_id,invite_token,status,created_at);
+    CREATE TABLE vision_cameras(id,session_id,name,token,last_seen_at,created_at);
+    CREATE TABLE vision_reviews(id,session_id,requested_at,status,decision,deciding_at);
+    CREATE TABLE vision_clips(id,review_id,camera_id,part,storage_key,mime_type,size_bytes,recorded_at,created_at);
+  `);
+  const fixture = {
+    async getConnection() { return this; },
+    release() {},
+    async query(sql, params = []) {
+      const stmt = db.prepare(sql);
+      return /^\s*SELECT/i.test(sql) ? [stmt.all(...params)] : [{affectedRows:stmt.run(...params).changes}];
+    }
+  };
+  let user = {id:"tester"};
+  const load = createLoader({
+    "mysql2/promise": {createPool: () => fixture},
+    "@/lib/auth": {getSessionUser: async () => user},
+  });
+  const board = "/api/boards/demo";
+  const vision = board + "/vision";
+  const headers = {};
+  const call = async (url, opts = {}) => {
+    const req = new Request("http://localhost" + url, opts);
+    const pathname = new URL(req.url).pathname;
+    const clipId = pathname.split("/clips/")[1];
+    const file = "app" + pathname.replace("/demo", "/[id]").replace(/\/clips\/.+$/, "/clips/[clipId]") + "/route.ts";
+    const handler = load(file)[req.method];
+    return handler(req, {params:Promise.resolve({id:"demo",clipId})});
+  };
+  const request = async (url, method="GET", body, options={}) => {
+    const res = await call(url, {method, headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body), ...options});
+    const data = await res.json();
+    assert.ok(res.ok, url + " " + JSON.stringify(data));
+    return data;
+  };
+  try {
+    const {session} = await request(vision,"POST");
+    const cameras = [];
+    for (const name of ["左边线","右后场"]) {
+      const {token} = await request(vision+"/camera","POST",{name,inviteToken:session.inviteToken});
+      const camera = {Authorization:"Bearer "+token};
+      cameras.push(camera);
+      await request(vision+"/camera","GET",undefined,{headers:camera});
+    }
+    const {review} = await request(vision+"/review","POST");
+    for (const camera of cameras) {
+      const form = new FormData();
+      form.set("reviewId",review.id);
+      form.set("part","0");
+      form.set("recordedAt",new Date().toISOString());
+      form.set("video",new Blob([Buffer.alloc(512,9)],{type:"video/webm"}),"replay.webm");
+      const {clip} = await request(vision+"/clips","POST",undefined,{headers:camera,body:form});
+      const url = vision+"/clips/"+clip.id;
+      user = null;
+      assert.equal((await call(url)).status,401);
+      user = {id:"tester"};
+      const range = await call(url,{headers:{...headers,range:"bytes=20-39"}});
+      assert.equal(range.status,206);
+      assert.equal(range.headers.get("content-range"),"bytes 20-39/512");
+      assert.equal((await range.arrayBuffer()).byteLength,20);
+      assert.equal((await call(url,{headers:{...headers,range:"bytes=600-"}})).status,416);
+    }
+    const latest = await request(vision+"?view=latest");
+    assert.equal(latest.reviews.length,0);
+    assert.equal(latest.session.review.clips.length,2);
+    for (let i=0; i<2; i++) {
+      const result = await request(vision+"/review","PATCH",{reviewId:review.id,decision:"A"});
+      assert.equal(result.board.events.length,1);
+    }
+    const undo = await request(board+"/events","POST",{type:"undo"});
+    assert.equal(undo.board.events.length,0);
+    console.log("PASS · route handlers, 2 cameras, upload, 401/206/416, review, duplicate confirmation, undo");
+    await request(vision,"DELETE");
+    assert.equal((await request(vision)).session,null);
+  } finally {
+
+    db.close();
+    fs.rmSync(temp,{recursive:true,force:true});
+  }
+}
+
+(legacy ? main() : matchSmoke()).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

@@ -9,7 +9,7 @@ export default function Template({ children }: { children: ReactNode }) {
   return (
     <div
       key={pathname}
-      className="page-transition-root flex min-h-0 flex-1 flex-col"
+      className={`flex min-h-0 flex-1 flex-col ${pathname.startsWith("/boards/") ? "" : "page-transition-root"}`}
     >
       {children}
     </div>

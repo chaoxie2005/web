@@ -46,15 +46,20 @@ export function useBoardPoll(initial: BoardSnapshot, intervalMs: number) {
       return Number.isFinite(value) ? value : 0;
     };
 
+    let pending = false;
+    let retryAt = 0;
+    let failures = 0;
     const tick = async () => {
-      if (!alive || paused.current) return;
+      if (!alive || paused.current || pending || document.hidden || Date.now() < retryAt) return;
+      pending = true;
       const startedAtRevision = revision.current;
       try {
         const response = await fetch(`/api/boards/${initial.id}`, {
-          cache: "no-store",
+          cache: "no-store", signal: AbortSignal.timeout?.(10000),
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error(String(response.status));
         const data = (await response.json()) as { board?: BoardSnapshot };
+        failures = 0;
         // 暂停中、卸载后，或请求期间本地已经更新过画面：丢弃这份过期响应。
         if (!alive || paused.current || !data.board) return;
         if (startedAtRevision !== revision.current) return;
@@ -70,13 +75,16 @@ export function useBoardPoll(initial: BoardSnapshot, intervalMs: number) {
           setBoardState(data.board);
         }
       } catch {
-        // 网络抖动时忽略，下一轮再试
+        retryAt = Date.now() + Math.min(15000, intervalMs * 2 ** Math.min(++failures, 4));
+      } finally {
+        pending = false;
       }
     };
 
     const timer = window.setInterval(tick, intervalMs);
     const onVisible = () => {
-      if (document.visibilityState === "visible") void tick();
+      retryAt = 0;
+      if (!document.hidden) void tick();
     };
     document.addEventListener("visibilitychange", onVisible);
 

@@ -17,14 +17,14 @@ export default async function LoginPage({
   if (user) redirect(target);
 
   return (
-    <div className="shell grid min-h-[calc(100dvh-4rem)] items-center gap-12 py-10 lg:grid-cols-2">
+    <div className="shell grid min-h-[calc(100dvh-4rem)] items-center gap-8 py-5 lg:grid-cols-2">
       <section className="relative hidden lg:block">
         <div className="court-lines absolute inset-0 rounded-4xl" />
         <div className="relative p-6">
           <h2 className="text-4xl font-black leading-tight tracking-tight text-chalk">
-            一块记分牌，
+            下一场比赛，
             <br />
-            <span className="text-volt">省下十次争吵。</span>
+            <span className="text-volt">从这里开始。</span>
           </h2>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-fog">
             21 分制自动结算、局分与发球权自动切换、红黄牌、一键撤回。

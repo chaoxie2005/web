@@ -1,5 +1,6 @@
 "use client";
 
+import { useScreenWakeLock } from "@/lib/use-screen-wake-lock";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -20,6 +21,7 @@ function uploadFailureText(cause: unknown): string {
 
 export function VisionCameraView({ boardId, inviteToken }: { boardId: string; inviteToken: string }) {
   const base = `/api/boards/${boardId}/vision`;
+  const mounted = useRef(false);
   const storageKey = `bd-vision-${boardId}-${inviteToken}`;
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -38,6 +40,7 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
   const [token, setToken] = useState("");
   const [cameraName, setCameraName] = useState("");
   const [recording, setRecording] = useState(false);
+  const awake = useScreenWakeLock(recording);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -90,7 +93,7 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
           try {
             const response = await fetch(`${base}/clips`, {
               method: "POST", headers: { Authorization: `Bearer ${tokenRef.current}` }, body: form,
-              signal: AbortSignal.timeout(45_000),
+              signal: AbortSignal.timeout?.(45_000),
             });
             const data = await response.json().catch(() => null) as { error?: string } | null;
             if (!response.ok && !(response.status === 409 && data?.error === "这段录像已上传")) {
@@ -130,7 +133,7 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
   startSegmentRef.current = () => {
     const stream = streamRef.current;
     if (!stream || !activeRef.current) return false;
-    const mime = ["video/webm;codecs=vp8", "video/webm", "video/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
+    const mime = ["video/mp4", "video/webm;codecs=vp8", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
     if (!mime) { setError("此浏览器不支持录像，请换用新版 Chrome 或 Safari"); return false; }
     const chunks: BlobPart[] = [];
     const startedAt = new Date().toISOString();
@@ -138,6 +141,7 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
     recorderRef.current = recorder;
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     recorder.onstop = () => {
+      if (recorderRef.current !== recorder) return;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       if (stopWaitRef.current !== null) window.clearTimeout(stopWaitRef.current);
       const blob = new Blob(chunks, { type: mime.split(";")[0] });
@@ -163,6 +167,7 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
       });
     };
     recorder.onerror = () => {
+      if (recorderRef.current !== recorder) return;
       activeRef.current = false;
       pendingReviewRef.current = null;
       streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -192,13 +197,24 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
   const openCamera = async () => {
     setBusy(true); setError("");
     try {
+      if (!window.isSecureContext) throw new Error("请通过 HTTPS 地址打开摄像页面");
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error("此页面无法调用摄像头，请用 HTTPS 打开并更新浏览器");
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } },
       });
+      if (!mounted.current) { stream.getTracks().forEach(track => track.stop()); return; }
+      segmentsRef.current = [];
       streamRef.current = stream;
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+        if (streamRef.current !== stream) return;
+        activeRef.current = false;
+        setRecording(false);
+        setConnection("waiting");
+        setError("摄像头已断开，请重新开启。");
+      });
       if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+      if (!mounted.current) return;
       activeRef.current = true;
       lastSeenReviewRef.current = undefined;
       setConnection("connecting");
@@ -222,7 +238,7 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
     const poll = async () => {
       if (!activeRef.current) return;
       try {
-        const response = await fetch(`${base}/camera`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(8_000) });
+        const response = await fetch(`${base}/camera`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout?.(8_000) });
         const data = await response.json().catch(() => null) as (CameraStatus & { error?: string }) | null;
         if (!response.ok || !data) throw new Error(data?.error || `服务器连接失败（HTTP ${response.status}）`);
         if (cancelled) return;
@@ -285,19 +301,24 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
       } catch (cause) {
         if (!cancelled) setConnection("interrupted");
       } finally {
-        if (!cancelled) timer = window.setTimeout(() => void poll(), 2000);
+        if (!cancelled) timer = window.setTimeout(() => void poll(), document.hidden ? 5000 : 1200);
       }
     };
     void poll();
     return () => { cancelled = true; if (timer !== undefined) window.clearTimeout(timer); };
   }, [base, token, recording]);
 
-  useEffect(() => () => {
-    activeRef.current = false;
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    if (stopWaitRef.current !== null) window.clearTimeout(stopWaitRef.current);
-    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      activeRef.current = false;
+      pendingReviewRef.current = null;
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (stopWaitRef.current !== null) window.clearTimeout(stopWaitRef.current);
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+    };
   }, []);
 
   return (
@@ -318,7 +339,8 @@ export function VisionCameraView({ boardId, inviteToken }: { boardId: string; in
           {connection === "connected" ? "● 服务器已连接，可接收复核请求" : connection === "interrupted" ? "● 服务器连接中断，正在自动重试；此时录像无法提交，请检查网络并保持页面在前台" : connection === "connecting" ? "○ 正在连接服务器…" : "○ 尚未开启摄像头，服务器未连接"}
         </p>
         {uploadState !== "idle" && <p role="status" className="text-sm text-fog">录像状态：{uploadState === "collecting" ? "正在截取" : uploadState === "uploading" ? `正在上传（已确认 ${uploadProgress?.completed ?? 0}/${uploadProgress?.total ?? 0} 段）` : uploadState === "failed" ? uploadProgress?.completed ? `已提交 ${uploadProgress.completed}/${uploadProgress.total} 段，剩余待补传` : "上传未完成" : `已提交 ${uploadProgress?.completed ?? 0} 段`}</p>}
-        <video ref={videoRef} muted playsInline autoPlay className="aspect-video w-full rounded-2xl bg-black object-cover" aria-label="当前摄像头预览" />
+        {recording && <p className="text-xs text-fog">{awake ? "已保持常亮" : "请保持亮屏"} · 离开页面可能中断摄像</p>}
+        <video ref={videoRef} muted playsInline autoPlay className="aspect-video w-full rounded-2xl bg-black object-contain" aria-label="当前摄像头预览" />
         {!recording && <button type="button" disabled={busy} onClick={() => void openCamera()} className="btn btn-primary min-h-11">开启摄像头</button>}
         {uploadState === "failed" && pendingUploadRef.current?.segments.length ? <button type="button" disabled={busy} onClick={() => { const job = pendingUploadRef.current; if (job) void uploadSegments(job); }} className="btn btn-primary min-h-11">补传录像</button> : null}
         <p className="text-xs leading-6 text-fog">录像仅在复核时上传；普通比赛过程不会持续传到服务器。手机浏览器可能限制帧率，不能用于正式裁判。</p>

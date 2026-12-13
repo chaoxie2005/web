@@ -1,3 +1,4 @@
+import { SceneLoader } from "@/components/three/scene-loader";
 import { BoardQr } from "@/components/board-qr";
 import { IconSpeaker } from "@/components/icons";
 import { bestOfLabel } from "@/lib/scoring";
@@ -43,6 +44,7 @@ export function BigScreenIdle({
       aria-label="等待开球"
     >
       <div className="big-screen-idle-copy">
+        {!hidden && <SceneLoader />}
         <span className="chip border-volt/30 bg-volt/10 text-volt">
           准备开球
         </span>

@@ -26,8 +26,33 @@ export async function saveVisionClip(
   await fs.writeFile(localPath(key), data, { flag: "wx" });
 }
 
-export async function readVisionClip(key: string): Promise<Buffer> {
-  return fs.readFile(localPath(key));
+export function clipRange(range: string | null, size: number) {
+  if (range === null) return { start: 0, end: size - 1 };
+  const fields = /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (!fields || (!fields[1] && !fields[2])) return null;
+  const start = fields[1] ? Number(fields[1]) : Math.max(0, size - Number(fields[2]));
+  const end = fields[1] && fields[2] ? Number(fields[2]) : size - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) return null;
+  return { start, end: Math.min(size - 1, end) };
+}
+
+export async function readVisionClip(key: string, range: string | null) {
+  const file = await fs.open(localPath(key), "r");
+  try {
+    const { size } = await file.stat();
+    const span = clipRange(range, size);
+    if (!span) return { size, data: null };
+    const data = new Uint8Array(span.end - span.start + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const { bytesRead } = await file.read(data, offset, data.length - offset, span.start + offset);
+      if (!bytesRead) throw new AppError("NOT_FOUND", "录像不完整");
+      offset += bytesRead;
+    }
+    return { ...span, data, size };
+  } finally {
+    await file.close();
+  }
 }
 
 export async function removeVisionClips(keys: string[]): Promise<void> {

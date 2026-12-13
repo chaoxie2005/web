@@ -7,7 +7,7 @@ export function Confetti() {
       className="confetti pointer-events-none absolute inset-0 z-[15] overflow-hidden"
       aria-hidden="true"
     >
-      {Array.from({ length: 56 }).map((_, index) => {
+      {Array.from({ length: 36 }).map((_, index) => {
         const left = (index * 37 + 11) % 100;
         const delay = (index % 14) * 0.12;
         const duration = 2.2 + (index % 6) * 0.35;

@@ -19,15 +19,14 @@ export default async function BoardsPage({
   const query = await searchParams;
   const requestedPage = typeof query.page === "string" ? Number(query.page) : 1;
   const { boards, total, page, totalPages } = await listMyBoardsPage(user.id, requestedPage);
-  const liveCount = boards.filter(
-    (board) => deriveState(board).status === "live",
-  ).length;
+  const matches = boards.map(board => ({ board, state: deriveState(board) }));
+  const liveCount = matches.filter(({ state }) => state.status === "live").length;
 
   return (
-    <div className="shell py-8 sm:py-10">
+    <div className="shell py-5 sm:py-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black tracking-tight sm:text-3xl text-chalk">
+          <h1 className="court-heading text-2xl font-black tracking-tight sm:text-3xl text-chalk">
             我的记分牌
           </h1>
           <p className="mt-2 text-xs text-fog">
@@ -67,8 +66,7 @@ export default async function BoardsPage({
         </div>
       ) : (
         <div className="stagger mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {boards.map((board) => {
-            const state = deriveState(board);
+          {matches.map(({ board, state }) => {
             const finished = state.status === "finished";
             const lastTrend = state.trend[state.trend.length - 1];
             const leaderName = lastTrend

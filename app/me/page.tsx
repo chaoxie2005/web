@@ -55,7 +55,7 @@ export default async function MePage() {
           </Link>
         </div>
 
-        <dl className="relative mt-8 grid grid-cols-3 gap-3 border-t border-line/60 pt-5">
+        <dl className="relative mt-8 grid grid-cols-3 gap-1 sm:gap-3 border-t border-line/60 pt-5">
           {[
             { label: "记分牌", value: boards.length },
             { label: "已完成", value: finished },

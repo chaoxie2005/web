@@ -1,3 +1,4 @@
+import { SceneLoader } from "@/components/three/scene-loader";
 import Link from "next/link";
 
 import { HeroScorePreview } from "@/components/hero-score-preview";
@@ -7,7 +8,6 @@ import {
   IconLive,
   IconPlus,
   IconScore,
-  IconUndo,
 } from "@/components/icons";
 import { getSessionUser } from "@/lib/auth";
 import { listMyBoards } from "@/lib/boards";
@@ -19,17 +19,15 @@ const FEATURES = [
   {
     icon: IconScore,
     title: "记分牌",
-    desc: "21 分制自动结算、局分与发球权自动切换、红黄牌、一键撤回。",
+    desc: "自动结算局分，切换发球权，支持撤回。",
     status: "已上线",
-    tone: "live" as const,
     href: "/boards/new",
   },
   {
     icon: IconLive,
-    title: "手机遥控 · 大屏看分",
-    desc: "手机在场上点分，电视或平板打开大屏页面，1 秒同步比分。",
+    title: "大屏看分",
+    desc: "分享比赛链接，在电视或平板上看分。",
     status: "已上线",
-    tone: "live" as const,
     href: "/boards",
   },
   {
@@ -37,77 +35,42 @@ const FEATURES = [
     title: "球友论坛",
     desc: "发帖约球、聊装备、复盘比赛，支持楼中楼评论和点赞。",
     status: "已上线",
-    tone: "live" as const,
     href: "/forum",
   },
   {
-    icon: IconUndo,
-    title: "伤病科普 & AI 纠错",
-    desc: "常见伤病的成因与预防，后续接入大模型分析挥拍动作。",
-    status: "规划中",
-    tone: "soon" as const,
-    href: "/injuries",
+    icon: IconLive,
+    title: "多机位回放",
+    desc: "用其他手机拍摄，争议球结束后在记分牌上请求慢放，人工确认得分。",
+    status: "试用",
+    href: "/boards",
   },
 ];
 
 export default async function HomePage() {
   const user = await getSessionUser();
-  const boards = user ? (await listMyBoards(user.id)).slice(0, 3) : [];
+  const boards = user ? await listMyBoards(user.id, 3) : [];
 
   return (
     <div>
-      <section className="relative overflow-hidden">
-        <div className="court-lines pointer-events-none absolute inset-0" />
-        <div className="shell relative pt-12 pb-14 sm:pt-20 sm:pb-20">
-          <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr]">
-            <div>
-              <h1 className="text-4xl leading-[1.08] font-black tracking-tight sm:text-5xl lg:text-6xl text-chalk">
-                球场上少点争吵，
-                <br />
-                <span className="text-volt hero-accent">多一点好球。</span>
-              </h1>
-
-              <p className="mt-5 max-w-xl text-sm leading-relaxed text-fog sm:text-base">
-                手机点分、大屏看分、比分自动结算。球局结束直接留下战绩，
-                再也不用为「刚才到底几比几」争论。
-              </p>
-
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Link
-                  href={user ? "/boards/new" : "/login?next=/boards/new"}
-                  className="btn btn-primary"
-                >
-                  <IconPlus className="h-4 w-4" />
-                  开一块记分牌
-                </Link>
-                <Link href="/boards" className="btn btn-ghost">
-                  我的记分牌
-                </Link>
-                {!user && (
-                  <Link
-                    href="/login"
-                    className="btn btn-ghost btn-sm text-xs text-fog hover:text-chalk"
-                  >
-                    游客免登录体验
-                  </Link>
-                )}
-              </div>
-            </div>
-
-            <div className="relative hero-preview-glow">
-              <div className="relative">
-                <HeroScorePreview />
-              </div>
-              <p className="mt-3 text-center text-[10px] text-fog/50">
-                试一下点击计分 · 真实比赛中电视或手机均可全屏
-              </p>
+      <section className="shell py-5 sm:py-9">
+        <div className="match-hero">
+          <div className="hero-copy">
+            <p className="broadcast-label">羽球局　/　BADMINTON</p>
+            <h1>每一分，<br/><span>都看得清。</span></h1>
+            <p className="hero-description">手机计分，大屏同步。遇到争议球，<br className="hidden sm:block"/>随时切换机位，慢放看清落点。</p>
+            <div className="flex flex-wrap gap-2">
+              <Link href={user ? "/boards/new" : "/login?next=/boards/new"} className="btn hero-start">
+                <IconPlus className="size-4"/> 开始比赛
+              </Link>
+              <Link href="/boards" className="btn hero-boards">我的记分牌</Link>
             </div>
           </div>
+          <SceneLoader/>
         </div>
       </section>
 
       {boards.length > 0 && (
-        <section className="shell pb-14">
+        <section className="shell pb-8">
           <div className="flex items-end justify-between">
             <h2 className="text-lg font-bold tracking-tight">继续上一局</h2>
             <Link
@@ -161,66 +124,39 @@ export default async function HomePage() {
         </section>
       )}
 
-      <section className="shell pb-16">
-        <div className="flex items-end justify-between">
-          <h2 className="text-lg font-bold tracking-tight">现在能用的</h2>
-          <span className="text-[11px] text-fog/60">按优先级上线</span>
-        </div>
-        <div className="stagger mt-4 grid gap-3 sm:grid-cols-2">
-          {FEATURES.map((feature) => {
-            const Icon = feature.icon;
-            return (
-              <Link
-                key={feature.title}
-                href={feature.href}
-                className="panel group flex gap-4 p-5 transition hover:border-fog/30"
-              >
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-court-800 text-volt">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-semibold">{feature.title}</h3>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        feature.tone === "live"
-                          ? "bg-volt/15 text-volt"
-                          : "bg-court-800 text-fog"
-                      }`}
-                    >
-                      {feature.status}
-                    </span>
+      <section className="shell grid gap-6 pb-10 lg:grid-cols-[1.05fr_1fr]">
+        <div><h2 className="mb-4 text-lg font-bold">试试计分</h2><HeroScorePreview /></div>
+        <div>
+          <h2 className="text-lg font-bold tracking-tight">球场工具</h2>
+          <div className="stagger mt-4 grid gap-3 sm:grid-cols-2">
+            {FEATURES.map((feature) => {
+              const Icon = feature.icon;
+              return (
+                <Link
+                  key={feature.title}
+                  href={feature.href}
+                  className="panel group flex gap-2 p-3.5 transition hover:border-fog/30"
+                >
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-court-800 text-volt">
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold">{feature.title}</h3>
+                      <span
+                        className="rounded-full bg-volt/15 px-2 py-0.5 text-[10px] font-semibold text-volt"
+                      >
+                        {feature.status}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-fog">
+                      {feature.desc}
+                    </p>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-fog">
-                    {feature.desc}
-                  </p>
-                </div>
-                <IconChevronRight className="ml-auto h-4 w-4 shrink-0 self-center text-fog/40 transition motion-safe:group-hover:translate-x-0.5 group-hover:text-fog motion-reduce:transform-none" />
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="shell pb-20">
-        <div className="panel surface-glow relative overflow-hidden p-6 sm:p-8">
-          <div className="court-lines pointer-events-none absolute inset-0 opacity-50" />
-          <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-xl font-extrabold tracking-tight sm:text-2xl">
-                下次打球，直接开一块。
-              </h2>
-              <p className="mt-2 max-w-lg text-sm text-fog">
-                不用注册、不用装 App。微信里点开链接，手机上计分，场边人看大屏。
-              </p>
-            </div>
-            <Link
-              href={user ? "/boards/new" : "/login?next=/boards/new"}
-              className="btn btn-primary shrink-0"
-            >
-              开始记分
-              <IconChevronRight className="h-4 w-4" />
-            </Link>
+                  <IconChevronRight className="ml-auto h-4 w-4 shrink-0 self-center text-fog/40 transition motion-safe:group-hover:translate-x-0.5 group-hover:text-fog motion-reduce:transform-none" />
+                </Link>
+              );
+            })}
           </div>
         </div>
       </section>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { TouchEvent as ReactTouchEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useScreenWakeLock } from "@/lib/use-screen-wake-lock";
 import { BigScreenIdle } from "@/components/big-screen-idle";
 import { BigScreenReport } from "@/components/big-screen-report";
 import { Confetti } from "@/components/confetti";
@@ -169,6 +170,7 @@ export function BigScreen({
 }) {
   const { board, setBoard, pause, resume } = useBoardPoll(initial, 1000);
   const state = useMemo(() => deriveState(board), [board]);
+  useScreenWakeLock(state.status === "live");
   const [now, setNow] = useState(() => Date.now());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -269,9 +271,19 @@ export function BigScreen({
   }, []);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    if (!state.startedAt || state.finishedAt) return;
+    const tick = () => { if (!document.hidden) setNow(Date.now()); };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
     return () => {
+      document.removeEventListener("visibilitychange", tick);
       window.clearInterval(timer);
+    };
+  }, [state.startedAt, state.finishedAt]);
+
+  useEffect(() => {
+    return () => {
       // 卸载时一并清掉提示定时器，避免叠加与卸载后 setState。
       if (rotateTipTimer.current !== null) window.clearTimeout(rotateTipTimer.current);
       if (swipeTipTimer.current !== null) window.clearTimeout(swipeTipTimer.current);

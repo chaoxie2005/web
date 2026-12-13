@@ -1,6 +1,4 @@
-// ⚠️ 遗留脚本：基于旧 SQLite 单机版（lib/dev-store.ts + node:sqlite），
-// 迁移到 MySQL 后暂不可用。当前校验请用：npm run typecheck / db:check / build。
-// 待改写为「启动临时 MySQL 测试库 + 异步断言」后再启用 npm test。
+// Run independent tests on current checkouts. SQLite/Supabase integration cases require the retired fixture.
 const assert = require("node:assert/strict");
 const { test, after } = require("node:test");
 const fs = require("node:fs");
@@ -22,7 +20,11 @@ const loadTs = createLoader({
   "@/lib/mailer": { sendVerificationMail: (...args) => deliver(...args) },
 });
 const codes = loadTs("lib/email-codes.ts");
-const storage = loadTs("lib/dev-store.ts");
+// Keep SQLite integration cases available for the legacy fixture. Pure tests also run on MySQL checkouts.
+const storage = fs.existsSync(path.join(__dirname, "../lib/dev-store.ts"))
+  ? loadTs("lib/dev-store.ts")
+  : null;
+const legacyTest = storage ? test : (name, fn) => test(name, { skip: "依赖旧 SQLite / Supabase 测试环境" }, fn);
 const boards = loadTs("lib/boards.ts");
 const vision = loadTs("lib/vision.ts");
 const { classifyLine } = loadTs("lib/vision-geometry.ts");
@@ -70,7 +72,7 @@ test("帧差分只把边线附近的小块白色运动目标作为候选", () =>
   ), null);
 });
 
-test("多机位会话限制四台，只有创建者判分，重复确认不会重复加分，结束后删除录像", async () => {
+legacyTest("多机位会话限制四台，只有创建者判分，重复确认不会重复加分，结束后删除录像", async () => {
   const owner = await storage.devCreateGuestUser();
   const other = await storage.devCreateGuestUser();
   const board = await boards.createBoard(owner.id, { name: "机位测试", requireConfirm: false });
@@ -145,7 +147,7 @@ test("非法 JSON 与非对象请求都返回 400，合法对象正常读取", a
   assert.deepEqual(await readJson(new Request("http://localhost/api", { method: "POST", body: '{"name":"测试"}' })), { name: "测试" });
 });
 
-test("验证码按邮箱和用途隔离，验证成功只能使用一次", async () => {
+legacyTest("验证码按邮箱和用途隔离，验证成功只能使用一次", async () => {
   const email = "once@example.com";
   await codes.sendCode(email, "register");
   const code = deliveries.get(email);
@@ -156,7 +158,7 @@ test("验证码按邮箱和用途隔离，验证成功只能使用一次", async
   await assert.rejects(codes.sendCode(email, "register"), { status: 429 });
 });
 
-test("验证码能由新进程读取，错误次数限制也能跨进程保留", async () => {
+legacyTest("验证码能由新进程读取，错误次数限制也能跨进程保留", async () => {
   const email = "restart@example.com";
   await codes.sendCode(email, "reset");
   for (let index = 0; index < 4; index += 1) assert.equal(codes.verifyCode(email, "reset", "000000"), false);
@@ -169,7 +171,7 @@ test("验证码能由新进程读取，错误次数限制也能跨进程保留",
   assert.equal(codes.verifyCode(email, "reset", deliveries.get(email)), false);
 });
 
-test("错误五次后验证码失效，不能通过失败校验绕过发送冷却", async () => {
+legacyTest("错误五次后验证码失效，不能通过失败校验绕过发送冷却", async () => {
   const email = "attempts@example.com";
   await codes.sendCode(email, "register");
   for (let index = 0; index < 5; index += 1) assert.equal(codes.verifyCode(email, "register", "000000"), false);
@@ -177,7 +179,7 @@ test("错误五次后验证码失效，不能通过失败校验绕过发送冷�
   await assert.rejects(codes.sendCode(email, "register"), { status: 429 });
 });
 
-test("过期或使用验证码不会重置每小时发送上限", async (t) => {
+legacyTest("过期或使用验证码不会重置每小时发送上限", async (t) => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   const email = "hourly@example.com";
@@ -192,7 +194,7 @@ test("过期或使用验证码不会重置每小时发送上限", async (t) => {
   await codes.sendCode(email, "reset");
 });
 
-test("并发发送只投递一封，发送失败后可重试", async () => {
+legacyTest("并发发送只投递一封，发送失败后可重试", async () => {
   let release;
   deliver = () => new Promise((resolve) => { release = resolve; });
   const first = codes.sendCode("parallel@example.com", "register");
@@ -206,7 +208,7 @@ test("并发发送只投递一封，发送失败后可重试", async () => {
   assert.equal(codes.verifyCode("retry@example.com", "register", deliveries.get("retry@example.com")), true);
 });
 
-test("已开始的比赛锁定规则，改名、确认和撤回仍正常", async () => {
+legacyTest("已开始的比赛锁定规则，改名、确认和撤回仍正常", async () => {
   const user = await storage.devCreateGuestUser();
   const board = await boards.createBoard(user.id, { targetScore: 21, bestOf: 3, requireConfirm: false });
   await boards.updateBoardMeta(board.id, user.id, { requireConfirm: true });
@@ -229,7 +231,7 @@ test("已开始的比赛锁定规则，改名、确认和撤回仍正常", async
   assert.ok(deriveState(await boards.undoLastEvent(pending.id, user.id)).pendingGame);
 });
 
-test("Supabase 重置密码能查到第二页用户，未找到时正常结束", async () => {
+legacyTest("Supabase 重置密码能查到第二页用户，未找到时正常结束", async () => {
   const pages = [];
   const updates = [];
   const loadAuth = createLoader({
@@ -307,7 +309,7 @@ function emptyAdminClient(overrides = {}) {
   };
 }
 
-test("游客退出硬删除账号、比赛事件和归档记录，不影响其他游客或正式账号", async () => {
+legacyTest("游客退出硬删除账号、比赛事件和归档记录，不影响其他游客或正式账号", async () => {
   const guest = await storage.devCreateGuestUser();
   const other = await storage.devCreateGuestUser();
   const member = await storage.devCreateEmailUser("guest-cleanup-member@example.com", "member-password", "正式球友");
@@ -336,7 +338,7 @@ test("游客退出硬删除账号、比赛事件和归档记录，不影响其�
   assert.deepEqual(await boards.listAllBoards(next.id), []);
 });
 
-test("游客未确认、旧页面身份不符时均不清理、不退出", async () => {
+legacyTest("游客未确认、旧页面身份不符时均不清理、不退出", async () => {
   const guest = await storage.devCreateGuestUser();
   const board = await boards.createBoard(guest.id, {});
   const { logout, calls } = logoutHarness({ user: guest });
@@ -348,7 +350,7 @@ test("游客未确认、旧页面身份不符时均不清理、不退出", async
   assert.ok(await boards.getBoardRecord(board.id));
 });
 
-test("清理中途失败时事务回滚，账号和记分牌保留且不清除登录", async () => {
+legacyTest("清理中途失败时事务回滚，账号和记分牌保留且不清除登录", async () => {
   const guest = await storage.devCreateGuestUser();
   const board = await boards.createBoard(guest.id, {});
   const before = await boards.getBoardRecord(board.id);
@@ -366,7 +368,7 @@ test("清理中途失败时事务回滚，账号和记分牌保留且不清除�
   }
 });
 
-test("正式账号退出仅清会话，底层游客清理函数也拒绝删除正式账号", async () => {
+legacyTest("正式账号退出仅清会话，底层游客清理函数也拒绝删除正式账号", async () => {
   const member = await storage.devCreateEmailUser("member-logout@example.com", "member-password", "正式球友");
   const board = await boards.createBoard(member.id, {});
   await assert.rejects(storage.devDeleteGuestUser(member.id), { code: "FORBIDDEN" });
@@ -377,7 +379,7 @@ test("正式账号退出仅清会话，底层游客清理函数也拒绝删除�
   assert.ok(await boards.getBoardRecord(board.id));
 });
 
-test("没有登录身份时只清无效会话，不能通过表单指定游客进行删除", async () => {
+legacyTest("没有登录身份时只清无效会话，不能通过表单指定游客进行删除", async () => {
   const guest = await storage.devCreateGuestUser();
   const { logout, calls } = logoutHarness();
   await assert.rejects(logout(logoutData(guest)), { message: "redirect:/" });
@@ -385,7 +387,7 @@ test("没有登录身份时只清无效会话，不能通过表单指定游客�
   assert.ok(await storage.devGetUser(guest.id));
 });
 
-test("Supabase 游客只硬删除当前匿名账号，成功后才退出", async () => {
+legacyTest("Supabase 游客只硬删除当前匿名账号，成功后才退出", async () => {
   const user = { id: "cloud-guest", isGuest: true, email: null };
   const sequence = [];
   const admin = emptyAdminClient({
@@ -399,7 +401,7 @@ test("Supabase 游客只硬删除当前匿名账号，成功后才退出", async
   assert.deepEqual(calls, [["admin"], ["admin"], ["signOut"], ["revalidate", "/", "layout"]]);
 });
 
-test("Supabase 删除失败或缺管理员配置时不退出，允许重试", async () => {
+legacyTest("Supabase 删除失败或缺管理员配置时不退出，允许重试", async () => {
   const user = { id: "cloud-guest-failure", isGuest: true, email: null };
   const failingAdmin = emptyAdminClient({
     getUserById: async () => ({ data: { user: { is_anonymous: true } }, error: null }),
@@ -412,7 +414,7 @@ test("Supabase 删除失败或缺管理员配置时不退出，允许重试", as
   }
 });
 
-test("Supabase 正式账号退出不调用管理员删除；游客已转正式账号时停止清理", async () => {
+legacyTest("Supabase 正式账号退出不调用管理员删除；游客已转正式账号时停止清理", async () => {
   const member = { id: "cloud-member", isGuest: false, email: "member@example.com" };
   const formal = logoutHarness({ user: member, cloud: true });
   await assert.rejects(formal.logout(logoutData(member, false)), { message: "redirect:/" });
@@ -426,7 +428,7 @@ test("Supabase 正式账号退出不调用管理员删除；游客已转正式�
   assert.deepEqual(converted.calls, [["admin"]]);
 });
 
-test("云端数据已删除但退出同步失败时明确提示，不误报数据仍被保留", async () => {
+legacyTest("云端数据已删除但退出同步失败时明确提示，不误报数据仍被保留", async () => {
   const user = { id: "cloud-deleted-guest", isGuest: true, email: null };
   const { logout } = logoutHarness({ user, cloud: true, signOutError: { message: "退出网络故障" }, admin: {
     getUserById: async () => ({ data: { user: { is_anonymous: true } }, error: null }),
@@ -435,7 +437,7 @@ test("云端数据已删除但退出同步失败时明确提示，不误报数�
   assert.match((await logout(logoutData(user))).error, /数据已清空/);
 });
 
-test("云端无法验证登录状态时不能误当成未登录而清除游客会话", async () => {
+legacyTest("云端无法验证登录状态时不能误当成未登录而清除游客会话", async () => {
   const user = { id: "cloud-network-failure", isGuest: true, email: null };
   const { logout, calls } = logoutHarness({ user, cloud: true, sessionError: { name: "AuthRetryableFetchError" } });
   assert.match((await logout(logoutData(user))).error, /无法确认登录状态/);
@@ -631,7 +633,7 @@ test("赛前约定可选填、修剪空白，按 Unicode 字符校验 100 字上
   }
 });
 
-test("约定持久保存，赛前能单独修改或清空，计分后禁止修改但可改名", async () => {
+legacyTest("约定持久保存，赛前能单独修改或清空，计分后禁止修改但可改名", async () => {
   const user = await storage.devCreateGuestUser();
   const other = await storage.devCreateGuestUser();
   const board = await boards.createBoard(user.id, { winnerReward: "优先选场地", loserPenalty: "赛后收球" });
@@ -656,7 +658,7 @@ test("约定持久保存，赛前能单独修改或清空，计分后禁止修�
   assert.equal((await boards.getBoardRecord(board.id)).loserPenalty, "整理球网");
 });
 
-test("黄牌和手动结束也会锁定约定，非法内容不会被写入", async () => {
+legacyTest("黄牌和手动结束也会锁定约定，非法内容不会被写入", async () => {
   const user = await storage.devCreateGuestUser();
   await assert.rejects(boards.createBoard(user.id, { winnerReward: "长".repeat(101) }), { code: "BAD_REQUEST" });
   for (const event of [{ type: "card", player: "A", color: "yellow" }, { type: "finish" }]) {
@@ -667,7 +669,7 @@ test("黄牌和手动结束也会锁定约定，非法内容不会被写入", as
   }
 });
 
-test("SQLite 条件写入能挡住读取设置后才开始计分的并发请求", async (t) => {
+legacyTest("SQLite 条件写入能挡住读取设置后才开始计分的并发请求", async (t) => {
   const user = await storage.devCreateGuestUser();
   const board = await boards.createBoard(user.id, { winnerReward: "原奖励" });
   const db = globalThis.__bdSqliteDb;
@@ -693,7 +695,7 @@ test("SQLite 条件写入能挡住读取设置后才开始计分的并发请求"
   assert.deepEqual(unchanged.events, [event]);
 });
 
-test("只在整场自然结束并确认后分配奖惩，撤回后同步撤销", async () => {
+legacyTest("只在整场自然结束并确认后分配奖惩，撤回后同步撤销", async () => {
   const { getAgreementOutcome } = loadTs("lib/scoring.ts");
   const user = await storage.devCreateGuestUser();
   const board = await boards.createBoard(user.id, { targetScore: 1, bestOf: 3, requireConfirm: true, winnerReward: "选场地", loserPenalty: "收球" });
@@ -714,7 +716,7 @@ test("只在整场自然结束并确认后分配奖惩，撤回后同步撤销",
   assert.deepEqual(getAgreementOutcome(deriveState(await boards.getBoardRecord(quick.id))), { winner: "B", loser: "A" });
 });
 
-test("提前结束即便存在领先方也不分配奖惩，平局同样不分配", async () => {
+legacyTest("提前结束即便存在领先方也不分配奖惩，平局同样不分配", async () => {
   const { getAgreementOutcome } = loadTs("lib/scoring.ts");
   const user = await storage.devCreateGuestUser();
   for (const leading of [false, true]) {
@@ -836,7 +838,7 @@ test("中文语音播报覆盖得分、局点、平分、局末、确认、结�
   assert.equal(pickChineseVoice([]), null);
 });
 
-test("旧 SQLite 自动补列，原记录和比分保留，重复启动也兼容", () => {
+legacyTest("旧 SQLite 自动补列，原记录和比分保留，重复启动也兼容", () => {
   const legacyPath = path.join(temp, "legacy.db");
   const setup = `
     const {DatabaseSync}=require('node:sqlite');
@@ -899,7 +901,7 @@ function supabaseBoardHarness(row, conflict = false) {
   return { driver, calls };
 }
 
-test("Supabase 读写约定兼容空字段，修改带比赛状态和版本条件", async () => {
+legacyTest("Supabase 读写约定兼容空字段，修改带比赛状态和版本条件", async () => {
   const row = { id: "cloud-board", owner_id: "owner", name: "比赛", player_a: "甲", player_b: "乙", target_score: 21, best_of: 3, first_server: "A", require_confirm: true, rest_seconds: 90, archived_at: null, events: [], created_at: "now", updated_at: "before" };
   const { normalizeNewBoard, normalizePatch } = loadTs("lib/scoring.ts");
   const { driver, calls } = supabaseBoardHarness(row);
@@ -953,6 +955,7 @@ function bigScreenHarness(board) {
     "next/link": ({ children, ...props }) => require("react").createElement("a", props, children),
     "@/components/icons": loadTs("components/icons.tsx"),
     "@/components/match-agreement": loadTs("components/match-agreement.tsx"),
+    "@/lib/use-screen-wake-lock": { useScreenWakeLock: () => false },
     "@/lib/use-board-poll": { useBoardPoll: () => ({ board, setBoard() {}, pause() {}, resume() {} }) },
   })("components/big-screen.tsx");
   return {
@@ -1278,7 +1281,7 @@ test("记分牌卡片走势图按领先方着色并标出局间分隔", () => {
   assert.match(empty, /h-\[30px\]/);
 });
 
-test("局间休息秒数默认 120、支持 0-600 并允许比赛中修改", async () => {
+legacyTest("局间休息秒数默认 120、支持 0-600 并允许比赛中修改", async () => {
   const { normalizeNewBoard, normalizePatch, normalizeRestSeconds } = loadTs("lib/scoring.ts");
   assert.equal(normalizeRestSeconds(undefined), 120);
   assert.equal(normalizeRestSeconds(0), 0);
@@ -1533,7 +1536,7 @@ test("本机和内网 IP 不解析属地", () => {
   }
 });
 
-test("帖子/评论公开属地，完整 IP 与详细归属地仅保存在私有表并随内容删除", async () => {
+legacyTest("帖子/评论公开属地，完整 IP 与详细归属地仅保存在私有表并随内容删除", async () => {
   const forum = loadTs("lib/forum.ts");
   const { resolveIpLocationDetail } = loadTs("lib/ip-location.ts");
   const detail = resolveIpLocationDetail("120.24.78.68");
@@ -1597,7 +1600,7 @@ test("帖子/评论公开属地，完整 IP 与详细归属地仅保存在私有
   assert.equal(listedAfter[0].ipLocation, "广东");
 });
 
-test("图片附件：压缩缩略图、挂到帖子与评论、删除内容清理文件", async () => {
+legacyTest("图片附件：压缩缩略图、挂到帖子与评论、删除内容清理文件", async () => {
   const sharp = require("sharp");
   const forum = loadTs("lib/forum.ts");
   const attachments = loadTs("lib/forum-attachments.ts");
@@ -1669,7 +1672,7 @@ test("图片附件：压缩缩略图、挂到帖子与评论、删除内容清�
   assert.equal((await fs.promises.readdir(uploadDir)).length, 0, "删帖后清理帖子和评论图片");
 });
 
-test("游客清理会删除帖子、他人评论与暂存图片的文件", async () => {
+legacyTest("游客清理会删除帖子、他人评论与暂存图片的文件", async () => {
   const sharp = require("sharp");
   const forum = loadTs("lib/forum.ts");
   const attachments = loadTs("lib/forum-attachments.ts");
@@ -1721,7 +1724,7 @@ test("游客清理会删除帖子、他人评论与暂存图片的文件", async
   assert.equal(await forum.getAttachment(staged.id), null);
 });
 
-test("暂存图片清理按批次进行，不会删除未取出的行", async () => {
+legacyTest("暂存图片清理按批次进行，不会删除未取出的行", async () => {
   const attachments = loadTs("lib/forum-attachments.ts");
   const db = globalThis.__bdSqliteDb;
   const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
@@ -1757,7 +1760,7 @@ test("暂存图片清理按批次进行，不会删除未取出的行", async ()
   );
 });
 
-test("评论编辑：改文字、保留/删除/新增图片、权限与校验", async () => {
+legacyTest("评论编辑：改文字、保留/删除/新增图片、权限与校验", async () => {
   const sharp = require("sharp");
   const forum = loadTs("lib/forum.ts");
   const attachments = loadTs("lib/forum-attachments.ts");
@@ -1853,7 +1856,7 @@ test("评论编辑：改文字、保留/删除/新增图片、权限与校验", 
   await forum.deleteThread(thread.id, user.id);
 });
 
-test("帖子编辑：改标题正文、保留/删除/新增图片，作者权限与我的帖子列表", async () => {
+legacyTest("帖子编辑：改标题正文、保留/删除/新增图片，作者权限与我的帖子列表", async () => {
   const sharp = require("sharp");
   const forum = loadTs("lib/forum.ts");
   const attachments = loadTs("lib/forum-attachments.ts");
@@ -1946,7 +1949,7 @@ test("帖子编辑：改标题正文、保留/删除/新增图片，作者权限
   await forum.deleteThread(thread.id, user.id);
 });
 
-test("约球帖：字段校验、列表展示、编辑名额和发起人权限", async () => {
+legacyTest("约球帖：字段校验、列表展示、编辑名额和发起人权限", async () => {
   const forum = loadTs("lib/forum.ts");
   const meetups = loadTs("lib/meetups.ts");
   const owner = await storage.devCreateEmailUser("meetup-owner@example.com", "Testpass123!", "发起人");
@@ -1981,7 +1984,7 @@ test("约球帖：字段校验、列表展示、编辑名额和发起人权限",
   assert.equal(await meetups.getMeetupSummary(thread.id), null);
 });
 
-test("约球报名：最后一个名额不超卖，重复报名、退出和游客删除保持人数一致", async () => {
+legacyTest("约球报名：最后一个名额不超卖，重复报名、退出和游客删除保持人数一致", async () => {
   const forum = loadTs("lib/forum.ts");
   const meetups = loadTs("lib/meetups.ts");
   const owner = await storage.devCreateEmailUser("race-owner@example.com", "Testpass123!", "发起人");
@@ -2019,7 +2022,7 @@ test("约球报名：最后一个名额不超卖，重复报名、退出和游�
   await forum.deleteThread(thread.id, owner.id);
 });
 
-test("游客不能发起或参加约球，但仍可发布普通帖子", async () => {
+legacyTest("游客不能发起或参加约球，但仍可发布普通帖子", async () => {
   const forum = loadTs("lib/forum.ts");
   const meetups = loadTs("lib/meetups.ts");
   const guest = await storage.devCreateGuestUser();
@@ -2052,7 +2055,7 @@ test("约球未满不显示已开始，满员与到时分别显示正确状态",
   assert.equal(meetupStatus({ ...base, isClosed: true }, now), "已关闭");
 });
 
-test("打球日历按月读取、一天一条、归属校验及游客退出清理", async () => {
+legacyTest("打球日历按月读取、一天一条、归属校验及游客退出清理", async () => {
   const calendar = loadTs("lib/play-calendar.ts");
   const guest = await storage.devCreateGuestUser();
   const other = await storage.devCreateGuestUser();
@@ -2075,7 +2078,7 @@ test("打球日历按月读取、一天一条、归属校验及游客退出清�
   assert.equal(globalThis.__bdSqliteDb.prepare("SELECT COUNT(*) AS count FROM play_sessions WHERE owner_id = ?").get(guest.id).count, 0);
 });
 
-test("记分牌保存创建者昵称", async () => {
+legacyTest("记分牌保存创建者昵称", async () => {
   const boards = loadTs("lib/boards.ts");
   const owner = await storage.devCreateGuestUser();
   const board = await boards.createBoard(owner.id, { name: "创建者测试" }, owner.name);
@@ -2084,7 +2087,7 @@ test("记分牌保存创建者昵称", async () => {
   assert.equal(listed[0].creatorName, owner.name);
 });
 
-test("记分牌服务端分页覆盖第 60 块之后的数据，页码越界自动收敛", async () => {
+legacyTest("记分牌服务端分页覆盖第 60 块之后的数据，页码越界自动收敛", async () => {
   const boards = loadTs("lib/boards.ts");
   const owner = await storage.devCreateGuestUser();
   for (let index = 0; index < 61; index += 1) {
@@ -2101,7 +2104,7 @@ test("记分牌服务端分页覆盖第 60 块之后的数据，页码越界自�
   assert.equal((await boards.listMyBoardsPage(owner.id, 0)).page, 1);
 });
 
-test("评论超过 200 条后可翻至新楼层，楼层回复与总数保持完整", async () => {
+legacyTest("评论超过 200 条后可翻至新楼层，楼层回复与总数保持完整", async () => {
   const forum = loadTs("lib/forum.ts");
   const thread = await forum.createThread(
     "pagination-author",
@@ -2136,7 +2139,7 @@ test("评论超过 200 条后可翻至新楼层，楼层回复与总数保持完
   assert.equal((await forum.listCommentsPage(thread.id, 999)).page, 11);
 });
 
-test("Supabase 按页查询能读到第 60 块记分牌及第 200 条之后的评论", async () => {
+legacyTest("Supabase 按页查询能读到第 60 块记分牌及第 200 条之后的评论", async () => {
   const boardRows = Array.from({ length: 61 }, (_, index) => ({
     id: `board-${String(index + 1).padStart(3, "0")}`,
     owner_id: "page-owner",
@@ -2216,7 +2219,7 @@ test("图片移除操作拥有 44 像素触控区域", () => {
   assert.match(source, /aria-label="移除图片"[\s\S]*?className="[^"]*\bh-11 w-11\b/);
 });
 
-test("超级管理员可删除他人帖子和评论，普通用户仍受限", async () => {
+legacyTest("超级管理员可删除他人帖子和评论，普通用户仍受限", async () => {
   const forum = loadTs("lib/forum.ts");
   const { isAdminEmail } = loadTs("lib/admin.ts");
   assert.equal(isAdminEmail("boss@example.com"), true);
@@ -2264,7 +2267,7 @@ test("超级管理员可删除他人帖子和评论，普通用户仍受限", as
   assert.equal(await forum.getThread(thread.id), null);
 });
 
-test("后台按邮箱授权/移除管理员，内置管理员不可移除", async () => {
+legacyTest("后台按邮箱授权/移除管理员，内置管理员不可移除", async () => {
   const { grantAdmin, listAdmins, revokeAdmin } = loadTs("lib/admin-store.ts");
   const member = await storage.devCreateEmailUser(
     "delegate@example.com",
@@ -2324,7 +2327,7 @@ test("打球日历按客户端本地今天校验，伪造 today 也不能写入�
   );
 });
 
-test("已删除的记分牌不能撤回，恢复后可正常撤回", async () => {
+legacyTest("已删除的记分牌不能撤回，恢复后可正常撤回", async () => {
   const user = await storage.devCreateGuestUser();
   const board = await boards.createBoard(user.id, { targetScore: 21 });
   await boards.appendEvent(board.id, user.id, { type: "point", player: "A", at: new Date().toISOString() });
@@ -2335,7 +2338,7 @@ test("已删除的记分牌不能撤回，恢复后可正常撤回", async () =>
   assert.equal(deriveState(await boards.undoLastEvent(board.id, user.id)).eventCount, 0);
 });
 
-test("附件引用收集失败时中止删除，避免帖子消失但图片成孤儿", async () => {
+legacyTest("附件引用收集失败时中止删除，避免帖子消失但图片成孤儿", async () => {
   const realStore = loadTs("lib/dev-store.ts");
   const brokenStore = {
     ...realStore,
@@ -2350,7 +2353,7 @@ test("附件引用收集失败时中止删除，避免帖子消失但图片成�
   assert.ok(await forum.getThread(thread.id), "删除失败后帖子必须还在");
 });
 
-test("评论增强：点赞切换、回复对象、编辑标记与三种排序", async () => {
+legacyTest("评论增强：点赞切换、回复对象、编辑标记与三种排序", async () => {
   const forum = loadTs("lib/forum.ts");
   const meta = { ip: null, ipLocation: null };
   const thread = await forum.createThread(
@@ -2413,7 +2416,7 @@ test("评论增强：点赞切换、回复对象、编辑标记与三种排序",
   await forum.deleteThread(thread.id, "enh-owner");
 });
 
-test("评论举报、敏感词与发布限流", async () => {
+legacyTest("评论举报、敏感词与发布限流", async () => {
   const forum = loadTs("lib/forum.ts");
   const moderation = loadTs("lib/forum-moderation.ts");
   const meta = { ip: null, ipLocation: null };
@@ -2481,4 +2484,49 @@ test("评论举报、敏感词与发布限流", async () => {
   });
   moderation.assertCommentRate("another-user");
   await forum.deleteThread(thread.id, "mod-owner");
+});
+
+test("球场录像支持首段、后缀、末尾截断和非法区间", async () => {
+  const { saveVisionClip, readVisionClip, clipRange } = loadTs("lib/vision-storage.ts");
+  const key = "12345678-abcd-1234-abcd-123456789abc.mp4";
+  const data = Buffer.from("0123456789");
+  await saveVisionClip(key, data, "video/mp4");
+  for (const [range, expected] of [[null,"0123456789"], ["bytes=0-1","01"], ["bytes=-3","789"],
+    ["bytes=3-5","345"], ["bytes=6-","6789"], ["bytes=8-100","89"]]) {
+    const result = await readVisionClip(key, range);
+    assert.equal(result.size, 10);
+    assert.equal(Buffer.from(result.data).toString(), expected);
+  }
+  for (const range of ["bytes=-", "bytes=-0", "bytes=10-", "bytes=5-1", "bytes=0-1,3-4"]) {
+    assert.equal(clipRange(range, 10), null);
+  }
+});
+
+test("球场复核重复提交只记一分，仍可撤销", async () => {
+  let record = {id:"match", ownerId:"creator", name:"单打", playerA:"甲", playerB:"乙", firstServer:"A",
+    bestOf:3, targetScore:21, events:[], updatedAt:"v1"};
+  const local = createLoader({ "@/lib/mysql-store": {
+    devGetBoard: async () => record,
+    devSetEvents: async (id, owner, events, expected) => {
+      if (expected !== record.updatedAt) return null;
+      return record = {...record, events, updatedAt: record.updatedAt + "+"};
+    }
+  }})("lib/boards.ts");
+  const point = {type:"point", player:"B", visionReviewId:"review-1", at:new Date().toISOString()};
+  await Promise.all([local.appendEvent("match","creator",point), local.appendEvent("match","creator",point)]);
+  assert.equal(deriveState(record).scoreB, 1);
+  assert.equal(deriveState(await local.undoLastEvent("match","creator")).scoreB, 0);
+});
+
+test("球场多机位只渲染一个播放器，优先播放最近片段", () => {
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { ReplayPlayer } = loadTs("components/replay-player.tsx");
+  const clips = ["左场","右场"].flatMap(cameraName => [1,0].map(part => ({
+    cameraName, cameraId:cameraName, id:cameraName+part, part,
+  })));
+  const html = renderToStaticMarkup(require("react").createElement(ReplayPlayer, {base:"/vision", clips}));
+  assert.equal((html.match(/<video/g) || []).length, 1);
+  assert.match(html, /clips\/左场0/);
+  assert.match(html, /右场/);
+  assert.match(html, /0.25/);
 });

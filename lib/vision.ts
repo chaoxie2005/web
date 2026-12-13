@@ -95,15 +95,12 @@ export async function uploadVisionClip(boardId: string, cameraToken: string, inp
         throw error;
     }
 }
-export async function getVisionClip(boardId: string, ownerId: string, clipId: string): Promise<{
-    data: Buffer;
-    mimeType: string;
-}> {
+export async function getVisionClip(boardId: string, ownerId: string, clipId: string, range: string | null = null) {
     await assertOwner(boardId, ownerId);
     const clip = await mysqlVisionClipRef(boardId, clipId);
     if (!clip)
         throw new AppError("NOT_FOUND", "录像不存在或已失效");
-    return { data: await readVisionClip(clip.key), mimeType: clip.mimeType };
+    return { ...await readVisionClip(clip.key, range), mimeType: clip.mimeType };
 }
 export async function decideVisionReview(boardId: string, ownerId: string, reviewId: string, decision: Side | "unknown"): Promise<BoardSnapshot> {
     await assertOwner(boardId, ownerId);

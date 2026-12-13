@@ -228,9 +228,9 @@ export function CreateBoardForm() {
         </p>
       </div>
 
-      <fieldset className="min-w-0 rounded-2xl border border-line bg-court-950/30 p-4">
-        <legend className="px-1 text-sm font-semibold">赛前约定（选填）</legend>
-        <p id="agreement-help" className="mb-4 text-xs leading-relaxed text-fog">
+      <details className="min-w-0 rounded-2xl border border-line bg-court-950/30 p-4">
+        <summary className="cursor-pointer text-sm font-semibold">赛前约定（选填）</summary>
+        <p id="agreement-help" className="my-4 text-xs leading-relaxed text-fog">
           按整场胜负计算，每项最多 {MAX_AGREEMENT_LENGTH} 字，可只填一项。约定会公开显示在记分页和分享大屏上，开始计分后不可修改。
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -269,7 +269,7 @@ export function CreateBoardForm() {
             </p>
           </div>
         </div>
-      </fieldset>
+      </details>
 
       <label className="flex cursor-pointer items-start justify-between gap-3 rounded-2xl border border-line bg-court-950/40 px-4 py-3 transition hover:border-fog/30">
         <span>

@@ -19,7 +19,7 @@ export function HeroScorePreview() {
   const [animatingB, setAnimatingB] = useState(false);
 
   const addPoint = (player: "A" | "B") => {
-    setHistory((prev) => [...prev, { scoreA, scoreB, serving }]);
+    setHistory((prev) => [...prev.slice(-49), { scoreA, scoreB, serving }]);
     setLastPoint(player);
     if (player === "A") {
       setScoreA((prev) => prev + 1);
@@ -49,7 +49,7 @@ export function HeroScorePreview() {
       <div className="relative flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1.5 rounded-full border border-flame/40 bg-flame/15 px-2.5 py-0.5 text-[11px] font-semibold text-flame">
           <IconLive className="live-dot h-2 w-2" />
-          比分大屏
+          点击分数试加分
         </span>
         <div className="flex items-center gap-1.5 text-[10px] text-fog">
           <span className="rounded-md border border-line bg-court-950/70 px-2 py-0.5">第 2 局</span>
@@ -131,14 +131,14 @@ export function HeroScorePreview() {
         <button
           type="button"
           onClick={() => addPoint("A")}
-          className="cursor-pointer rounded-full border border-volt/40 bg-volt/15 px-3 py-1 font-bold text-volt transition hover:bg-volt/25 focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-1 motion-safe:active:scale-95 disabled:opacity-40"
+          className="min-h-11 cursor-pointer rounded-full border border-volt/40 bg-volt/15 px-3 py-1 font-bold text-volt transition hover:bg-volt/25 focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-1 motion-safe:active:scale-95 disabled:opacity-40"
         >
           小林 +1 分
         </button>
         <button
           type="button"
           onClick={() => addPoint("B")}
-          className="cursor-pointer rounded-full border border-aqua/40 bg-aqua/15 px-3 py-1 font-bold text-aqua transition hover:bg-aqua/25 focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-1 motion-safe:active:scale-95 disabled:opacity-40"
+          className="min-h-11 cursor-pointer rounded-full border border-aqua/40 bg-aqua/15 px-3 py-1 font-bold text-aqua transition hover:bg-aqua/25 focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-1 motion-safe:active:scale-95 disabled:opacity-40"
         >
           阿杰 +1 分
         </button>
@@ -146,7 +146,7 @@ export function HeroScorePreview() {
           type="button"
           onClick={undo}
           disabled={history.length === 0}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-court-800 px-3 py-1 text-fog transition hover:bg-court-700 hover:text-chalk focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-1 motion-safe:active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+          className="min-h-11 inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-court-800 px-3 py-1 text-fog transition hover:bg-court-700 hover:text-chalk focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-1 motion-safe:active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <IconUndo className="h-3 w-3" />
           撤回

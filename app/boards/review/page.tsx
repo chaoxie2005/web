@@ -23,7 +23,7 @@ export default async function ReviewBoardsPage() {
     );
 
   return (
-    <div className="shell py-8 sm:py-10">
+    <div className="shell py-5 sm:py-10">
       <Link
         href="/boards"
         className="inline-flex items-center gap-1.5 text-xs text-fog transition hover:text-chalk"
@@ -33,7 +33,7 @@ export default async function ReviewBoardsPage() {
       </Link>
 
       <div className="mt-3">
-        <h1 className="text-2xl font-black tracking-tight sm:text-3xl text-chalk">
+        <h1 className="court-heading text-2xl font-black tracking-tight sm:text-3xl text-chalk">
           复盘
         </h1>
         <p className="mt-2 text-xs text-fog">

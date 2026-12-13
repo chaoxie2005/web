@@ -1,5 +1,10 @@
 "use client";
 
+import { MatchTimer } from "./match-timer";
+import { InstantReplay } from "./instant-replay";
+import { ScoreSparkline } from "./score-sparkline";
+import { useVisionSession } from "@/lib/use-vision-session";
+import { useScreenWakeLock } from "@/lib/use-screen-wake-lock";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -18,7 +23,6 @@ import {
   bestOfLabel,
   DEFAULT_REST_SECONDS,
   deriveState,
-  formatClock,
   formatCreatedAt,
   formatTime,
   MAX_AGREEMENT_LENGTH,
@@ -65,7 +69,8 @@ function ScoreSide({
 
   return (
     <section
-      className={`panel relative min-w-0 overflow-hidden p-3.5 sm:p-4 ${
+      data-side={side}
+      className={`score-side panel relative min-w-0 overflow-hidden p-3.5 sm:p-4 ${
         isA ? "ring-1 ring-volt/15" : "ring-1 ring-aqua/15"
       }`}
     >
@@ -85,15 +90,15 @@ function ScoreSide({
               发球
             </span>
           )}
-          {matchPoint && (
+          {gamePoint && (
             <span className="rounded-full bg-flame/20 px-2 py-0.5 text-[10px] font-bold text-flame">
-              赛点
+              {matchPoint ? "赛点" : "局点"}
             </span>
           )}
         </div>
       </div>
 
-      <div className="mt-3 flex items-end justify-between">
+      <div className="score-digits mt-3 flex items-end justify-between" data-long={score >= 100}>
         <span
           key={`${side}-${score}`}
           className={`stat-num motion-safe:animate-pop motion-reduce:transform-none text-5xl leading-none font-black sm:text-7xl ${
@@ -117,8 +122,9 @@ function ScoreSide({
       <button
         type="button"
         onClick={onPoint}
-        disabled={disabled || state.status === "finished"}
-        className={`mt-4 h-20 w-full cursor-pointer rounded-2xl text-lg font-extrabold transition motion-safe:active:scale-[0.98] motion-reduce:transform-none focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-40 ${
+        aria-label={`给${name}加一分，当前 ${score} 分`}
+        disabled={disabled || state.status === "finished" || !!state.pendingGame}
+        className={`score-add mt-4 h-20 w-full cursor-pointer rounded-2xl text-lg font-extrabold transition motion-safe:active:scale-[0.98] motion-reduce:transform-none focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-40 ${
           isA
             ? "bg-volt text-ink shadow-md hover:bg-volt/95"
             : "bg-aqua text-ink shadow-md hover:bg-aqua/95"
@@ -172,7 +178,19 @@ export function BoardController({
 
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const vision = useVisionSession(board.id, canEdit);
+  const [swapped, setSwapped] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const awake = useScreenWakeLock(canEdit && state.status === "live");
+  const scoringDisabled = busy || !canEdit || vision.busy || vision.active || locked;
+  const toggleFocus = async () => {
+    setFocus(!focus);
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (!focus) await document.documentElement.requestFullscreen?.();
+    } catch { /* CSS focus mode also works without native fullscreen. */ }
+  };
   const [mounted, setMounted] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [meta, setMeta] = useState({
@@ -198,9 +216,10 @@ export function BoardController({
 
   useEffect(() => {
     setMounted(true);
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const sync = () => setFocus(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", sync);
     return () => {
-      window.clearInterval(timer);
+      document.removeEventListener("fullscreenchange", sync);
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
     };
   }, []);
@@ -275,11 +294,6 @@ export function BoardController({
     },
     [canEdit, notify, pause, resume, setBoard],
   );
-
-  const elapsed = state.startedAt
-    ? new Date(state.finishedAt ?? now).getTime() -
-      new Date(state.startedAt).getTime()
-    : 0;
 
   const screenUrl =
     typeof window === "undefined"
@@ -396,8 +410,8 @@ export function BoardController({
         : null;
 
   return (
-    <div className="shell py-6 sm:py-10">
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+    <div className={`shell score-console ${focus ? "score-focus" : ""}`}>
+      <div className="score-header flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
           <Link
             href="/boards"
@@ -445,20 +459,14 @@ export function BoardController({
                 <span className="text-fog/60">
                   {state.status === "finished" ? "总用时" : "已进行"}
                 </span>
-                <span className="tabular-nums text-chalk">
-                  {mounted ? formatClock(elapsed) : "--:--"}
-                </span>
+                <MatchTimer start={state.startedAt} finish={state.finishedAt}/>
               </span>
             )}
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {canEdit && live && (
-            <Link href={`/boards/${board.id}/vision`} className="btn btn-ghost btn-sm">
-              多机位辅助判分
-            </Link>
-          )}
+        <div className="score-links flex flex-wrap gap-2">
+          <button type="button" onClick={toggleFocus} aria-pressed={focus} className="btn btn-ghost btn-sm">{focus ? "退出全屏" : "全屏"}</button>
           <button type="button" onClick={shareScreen} className="btn btn-primary btn-sm">
             <IconShare className="h-4 w-4" />
             分享大屏
@@ -516,130 +524,127 @@ export function BoardController({
         </div>
       )}
 
-      <div className="mt-6 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-[1fr_240px_1fr]">
-        <div className="order-1 min-w-0">
-          <ScoreSide
-            side="A"
-            state={state}
-            disabled={busy || !canEdit}
-            onPoint={() => void mutate({ type: "point", player: "A" })}
-            onCard={(color) => void mutate({ type: "card", player: "A", color })}
-          />
-        </div>
-
-        <div className="order-3 col-span-2 lg:order-2 lg:col-span-1">
-          <div className="panel flex flex-col gap-3 p-4">
-            <div className="flex items-center justify-between text-[11px] text-fog">
-              <span>局分</span>
-              <span>
-                {state.gamesA} : {state.gamesB}
-              </span>
-            </div>
-            <div className="text-center">
-              <p className="text-xs font-semibold text-fog">
-                第 {Math.min(state.gameNumber, state.bestOf)} 局
-              </p>
-              <p className="stat-num mt-1 text-4xl font-black">
-                {state.scoreA}
-                <span className="mx-1 text-fog/40">:</span>
-                {state.scoreB}
-              </p>
-              {state.deuce && live && (
-                <p className="mt-1 text-[11px] font-semibold text-sun">平分</p>
-              )}
-              {state.gamePoint && live && (
-                <p className="mt-1 text-[11px] font-semibold text-sun">
-                  {state.matchPoint ? "赛点" : "局点"} ·{" "}
-                  {state.gamePoint === "A" ? state.playerA : state.playerB}
-                </p>
-              )}
-              {state.pendingGame && (
-                <div className="mt-3 rounded-2xl border border-volt/40 bg-volt/10 px-3 py-3">
-                  <p className="text-xs font-bold text-volt">
-                    本局结束 待确认
-                  </p>
-                  <p className="mt-1 text-sm font-bold text-chalk">
-                    {state.pendingGame.winner === "A"
-                      ? state.playerA
-                      : state.playerB}{" "}
-                    <span className="stat-num">
-                      {state.pendingGame.a} : {state.pendingGame.b}
-                    </span>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void mutate({ type: "confirm" })}
-                    disabled={busy || !canEdit}
-                    className="btn btn-primary btn-sm mt-2 w-full"
-                  >
-                    确认本局结果
-                  </button>
-                  <p className="mt-1.5 text-[10px] text-fog/70">
-                    记错了？先点「撤回上一步」
-                  </p>
-                </div>
-              )}
-              {state.gameScores.length > 0 && (
-                <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-                  {state.gameScores.slice(-5).map((game, index) => (
-                    <span
-                      key={`game-${game.a}-${game.b}-${index}`}
-                      className="stat-num rounded-full border border-line bg-court-950/60 px-2 py-0.5 text-[10px] text-fog"
-                    >
-                      第{" "}
-                      {state.gameScores.length -
-                        Math.min(state.gameScores.length, 5) +
-                        index +
-                        1}{" "}
-                      局 {game.a} : {game.b}
-                    </span>
-                  ))}
-                </div>
-              )}
+      <div className={canEdit ? "score-layout" : "mt-4"}>
+        <div className="min-w-0">
+          <div className={`score-grid ${swapped ? "sides-swapped" : ""}`}>
+            <div className="order-1 min-w-0">
+              <ScoreSide
+                side="A"
+                state={state}
+                disabled={scoringDisabled}
+                onPoint={() => void mutate({ type: "point", player: "A" })}
+                onCard={(color) => void mutate({ type: "card", player: "A", color })}
+              />
             </div>
 
-            <div className="h-px bg-line/70" />
+            <div className="score-tools">
+              <div className="score-actions panel">
+                <div className="flex items-center justify-between text-[11px] text-fog">
+                  <span>局分</span>
+                  <span>
+                    {state.gamesA} : {state.gamesB}
+                  </span>
+                </div>
+                <div className="score-status text-center">
+                  {state.deuce && live && (
+                    <p className="mt-1 text-[11px] font-semibold text-sun">平分</p>
+                  )}
+                  {state.gamePoint && live && (
+                    <p className="mt-1 text-[11px] font-semibold text-sun">
+                      {state.matchPoint ? "赛点" : "局点"} ·{" "}
+                      {state.gamePoint === "A" ? state.playerA : state.playerB}
+                    </p>
+                  )}
+                  {state.pendingGame && (
+                    <div className="mt-3 rounded-2xl border border-volt/40 bg-volt/10 px-3 py-3">
+                      <p className="text-xs font-bold text-volt">
+                        本局结束 待确认
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-chalk">
+                        {state.pendingGame.winner === "A"
+                          ? state.playerA
+                          : state.playerB}{" "}
+                        <span className="stat-num">
+                          {state.pendingGame.a} : {state.pendingGame.b}
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void mutate({ type: "confirm" })}
+                        disabled={scoringDisabled}
+                        className="btn btn-primary btn-sm mt-2 w-full"
+                      >
+                        确认本局结果
+                      </button>
+                      <p className="mt-1.5 text-[10px] text-fog/70">
+                        记错了？先点「撤销」
+                      </p>
+                    </div>
+                  )}
+                  {state.gameScores.length > 0 && (
+                    <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                      {state.gameScores.slice(-5).map((game, index) => (
+                        <span
+                          key={`game-${game.a}-${game.b}-${index}`}
+                          className="stat-num rounded-full border border-line bg-court-950/60 px-2 py-0.5 text-[10px] text-fog"
+                        >
+                          第{" "}
+                          {state.gameScores.length -
+                            Math.min(state.gameScores.length, 5) +
+                            index +
+                            1}{" "}
+                          局 {game.a} : {game.b}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-            <button
-              type="button"
-              onClick={undo}
-              disabled={busy || !canEdit || state.eventCount === 0}
-              className="btn btn-ghost btn-sm w-full"
-            >
-              <IconUndo className="h-4 w-4" />
-              撤回上一步
-            </button>
-            <button
-              type="button"
-              onClick={finishGame}
-              disabled={
-                busy || !canEdit || !live || state.pendingGame !== null
-              }
-              className="btn btn-ghost btn-sm w-full"
-            >
-              <IconFlag className="h-4 w-4" />
-              结束比赛
-            </button>
+                <button type="button" className="btn btn-ghost btn-sm" aria-pressed={swapped} onClick={() => setSwapped(!swapped)}>换边</button>
+                <button type="button" className="btn btn-ghost btn-sm" aria-pressed={locked} onClick={() => setLocked(!locked)}>{locked ? "继续计分" : "锁定计分"}</button>
 
-            <p className="text-center text-[10px] leading-relaxed text-fog/60">
-              {state.eventCount} 步操作
-              <br />
-              结束后可撤回重新开始
-            </p>
+                <button
+                  type="button"
+                  onClick={undo}
+                  disabled={scoringDisabled || state.eventCount === 0}
+                  className="btn btn-ghost btn-sm w-full"
+                >
+                  <IconUndo className="h-4 w-4" />
+                  撤销
+                </button>
+                <button
+                  type="button"
+                  onClick={finishGame}
+                  disabled={
+                    scoringDisabled || !live || state.pendingGame !== null
+                  }
+                  className="btn btn-ghost btn-sm w-full"
+                >
+                  <IconFlag className="h-4 w-4" />
+                  结束比赛
+                </button>
+
+                {locked && <p className="col-span-full text-sm text-sun">已锁定本机计分，比赛计时继续。</p>}
+              </div>
+            </div>
+
+            <div className="order-2 min-w-0 lg:order-3">
+              <ScoreSide
+                side="B"
+                state={state}
+                disabled={scoringDisabled}
+                onPoint={() => void mutate({ type: "point", player: "B" })}
+                onCard={(color) => void mutate({ type: "card", player: "B", color })}
+              />
+            </div>
           </div>
-        </div>
 
-        <div className="order-2 min-w-0 lg:order-3">
-          <ScoreSide
-            side="B"
-            state={state}
-            disabled={busy || !canEdit}
-            onPoint={() => void mutate({ type: "point", player: "B" })}
-            onCard={(color) => void mutate({ type: "card", player: "B", color })}
-          />
+          {canEdit && <p className="screen-status mt-2 text-xs text-fog" role="status">
+            {vision.active ? "正在复核，请在回放区确认本球" : live && awake ? "屏幕常亮" : ""}
+          </p>}
         </div>
+        {canEdit && <InstantReplay vision={vision} state={state} disabled={busy || saving || deleting || locked} onBoard={setBoard}/>}
       </div>
-
       {board.winnerReward || board.loserPenalty ? (
         <div className="mt-6">
           <MatchAgreement board={board} state={state} />
@@ -648,6 +653,10 @@ export function BoardController({
 
       <div className="mt-6 grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         <section className="panel p-5">
+          {state.trend.length > 1 && <div className="mb-5">
+            <h2 className="mb-2 text-sm font-semibold">分差走势</h2>
+            <ScoreSparkline id={state.id} trend={state.trend} gameBreaks={state.gameBreaks} playerA={state.playerA} playerB={state.playerB}/>
+          </div>}
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">操作记录</h2>
             <span className="text-[11px] text-fog/60">
@@ -825,7 +834,7 @@ export function BoardController({
                         max={MAX_REST_SECONDS}
                         step={10}
                         value={meta.restSeconds}
-                        disabled={saving}
+                        disabled={saving || vision.busy}
                         onChange={(event) =>
                           setMeta((prev) => ({
                             ...prev,
@@ -850,7 +859,7 @@ export function BoardController({
                   )}
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || vision.busy}
                     className="btn btn-primary btn-sm w-full"
                   >
                     {saving ? "保存中…" : "保存"}
@@ -862,7 +871,7 @@ export function BoardController({
                 <button
                   type="button"
                   onClick={removeBoard}
-                  disabled={deleting}
+                  disabled={deleting || vision.active || vision.busy}
                   className="flex items-center gap-1.5 text-xs text-flame/80 transition hover:text-flame"
                 >
                   <IconTrash className="h-3.5 w-3.5" />

@@ -10,12 +10,12 @@ async function owner() {
   return user.id;
 }
 
-export async function GET(_request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   try {
     const id = await owner();
     const boardId = (await context.params).id;
     const session = await getVisionState(boardId, id);
-    return ok({ session, reviews: session ? await getVisionReviews(boardId, id) : [] });
+    return ok({ session, reviews: session && new URL(request.url).searchParams.get("view") !== "latest" ? await getVisionReviews(boardId, id) : [] });
   } catch (error) { return fail(error); }
 }
 

@@ -1,16 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BoardQr } from "@/components/board-qr";
-import { VisionLineCheck } from "@/components/vision-line-check";
+import { ReplayPlayer } from "./replay-player";
 import type { LineCall } from "@/lib/vision-geometry";
 import type { Side, VisionReview, VisionSession } from "@/lib/types";
 
 async function jsonRequest<T>(url: string, method = "GET", body?: object): Promise<T> {
   const response = await fetch(url, {
-    method, cache: "no-store",
+    method, cache: "no-store", signal: AbortSignal.timeout?.(15000),
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -36,8 +36,12 @@ export function VisionConsole({ boardId, boardName, playerA, playerB }: {
   const [lastHitter, setLastHitter] = useState<Side | null>(null);
   const [landingCourt, setLandingCourt] = useState<Side | null>(null);
 
+  const latest = useRef(0);
+  const refreshing = useRef(false);
   const refresh = useCallback(async () => {
+    const generation = ++latest.current;
     const data = await jsonRequest<{ session: VisionSession | null; reviews: VisionReview[] }>(base);
+    if (generation !== latest.current) return;
     setSession(data.session);
     setReviews(data.reviews);
     setLoading(false);
@@ -46,8 +50,12 @@ export function VisionConsole({ boardId, boardName, playerA, playerB }: {
   useEffect(() => {
     setShareOrigin(window.location.origin);
     void refresh().catch((cause) => { setError(cause instanceof Error ? cause.message : "读取失败"); setLoading(false); });
-    const timer = window.setInterval(() => void refresh().catch(() => undefined), 2500);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (document.hidden || refreshing.current) return;
+      refreshing.current = true;
+      void refresh().catch(() => undefined).finally(() => { refreshing.current = false; });
+    }, 2500);
+    return () => { latest.current++; window.clearInterval(timer); };
   }, [refresh]);
 
   useEffect(() => {
@@ -203,12 +211,7 @@ export function VisionConsole({ boardId, boardName, playerA, playerB }: {
                       </button>}
                     </div>
                     {expanded && item.clips.length > 0 && <div className="mt-4 space-y-4">
-                      {item.clips.map((clip) => <div key={clip.id} className="rounded-xl border border-line p-3">
-                        <h4 className="mb-3 text-sm font-semibold">{clip.cameraName} · {clip.part === 0 ? "前段" : "后段"}</h4>
-                        {active ? <VisionLineCheck src={`${base}/clips/${clip.id}`} onCall={setLineCall} />
-                          : <video src={`${base}/clips/${clip.id}`} controls playsInline preload="metadata"
-                              className="w-full rounded-xl bg-black" aria-label={`${clip.cameraName}复核录像`} />}
-                      </div>)}
+                      <ReplayPlayer base={base} clips={item.clips} onCall={active ? setLineCall : undefined}/>
                     </div>}
                   </div>;
                 })}

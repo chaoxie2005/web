@@ -1,3 +1,4 @@
+import { MatchPoster } from "./match-poster";
 import { bestOfLabel, formatClock } from "@/lib/scoring";
 import type { MatchSummary } from "@/lib/match-summary";
 import type { BoardState, Side } from "@/lib/types";
@@ -64,11 +65,11 @@ export function BigScreenReport({
         <span className="chip border-volt/30 bg-volt/10 text-volt">
           比赛结束
         </span>
+        <MatchPoster state={state} />
 
         <h2>
           {winnerName ? (
             <>
-              <span aria-hidden="true">🏆 </span>
               <span className="text-volt">{winnerName}</span> 获胜
             </>
           ) : (

@@ -23,7 +23,7 @@ export default async function BoardsPage({
   const liveCount = matches.filter(({ state }) => state.status === "live").length;
 
   return (
-    <div className="shell py-5 sm:py-10">
+    <div className="shell board-library py-5 sm:py-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="court-heading text-2xl font-black tracking-tight sm:text-3xl text-chalk">
@@ -79,6 +79,7 @@ export default async function BoardsPage({
             return (
               <article
                 key={board.id}
+                data-live={!finished}
                 className="panel p-5 transition-transform transition-colors duration-200 motion-safe:hover:-translate-y-0.5 hover:border-volt/35 motion-reduce:transform-none"
               >
                 <div className="flex items-start justify-between gap-2">

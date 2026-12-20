@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useScreenWakeLock } from "@/lib/use-screen-wake-lock";
 import { BigScreenIdle } from "@/components/big-screen-idle";
 import { BigScreenReport } from "@/components/big-screen-report";
+import { ScoreFlip } from "./score-flip";
 import { Confetti } from "@/components/confetti";
 import {
   IconArrowLeft,
@@ -111,25 +112,23 @@ function SidePanel({
       {interactive ? (
         <button
           type="button"
-          key={`${side}-${score}`}
           onClick={onPoint}
           disabled={pointDisabled}
           aria-label={`${name} 加 1 分`}
           title="点击加分"
-          className={`stat-num animate-pop score-display mt-1 cursor-pointer leading-none font-black transition active:scale-[0.97] disabled:cursor-not-allowed disabled:active:scale-100 ${
+          className={`stat-num score-display mt-1 cursor-pointer leading-none font-black transition active:scale-[0.97] disabled:cursor-not-allowed disabled:active:scale-100 ${
             finished && !winner ? "text-fog/60" : accent
           }`}
         >
-          {score}
+          <ScoreFlip score={score} />
         </button>
       ) : (
         <div
-          key={`${side}-${score}`}
-          className={`stat-num animate-pop score-display mt-1 leading-none font-black ${
+          className={`stat-num score-display mt-1 leading-none font-black ${
             finished && !winner ? "text-fog/60" : accent
           }`}
         >
-          {score}
+          <ScoreFlip score={score} />
         </div>
       )}
 

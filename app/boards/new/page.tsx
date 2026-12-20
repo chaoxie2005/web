@@ -20,10 +20,10 @@ export default async function NewBoardPage() {
       </Link>
 
       <h1 className="court-heading mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
-        开一块新记分牌
+        开始新比赛
       </h1>
       <p className="mt-2 text-xs text-fog">
-        设置好赛制就能开始计分，比赛信息之后还能改。
+        选择模板，或自定义每局分数和总局数。
       </p>
 
       <div className="mt-6">

@@ -1,5 +1,11 @@
 "use client";
 
+import { useScoreFeedback } from "@/lib/use-score-feedback";
+import { useScoreShortcuts } from "@/lib/use-score-shortcuts";
+import { ServiceCourt3D } from "./three/service-court-3d";
+import { MatchPoster } from "./match-poster";
+import { ScoreFlip } from "./score-flip";
+import { Confetti } from "./confetti";
 import { MatchTimer } from "./match-timer";
 import { InstantReplay } from "./instant-replay";
 import { ScoreSparkline } from "./score-sparkline";
@@ -70,6 +76,7 @@ function ScoreSide({
   return (
     <section
       data-side={side}
+      data-serving={serving && state.status === "live" && !state.pendingGame}
       className={`score-side panel relative min-w-0 overflow-hidden p-3.5 sm:p-4 ${
         isA ? "ring-1 ring-volt/15" : "ring-1 ring-aqua/15"
       }`}
@@ -82,7 +89,7 @@ function ScoreSide({
           <h2 className="truncate text-base font-bold sm:text-lg">{name}</h2>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
-          {serving && state.status === "live" && (
+          {serving && !state.pendingGame && state.status === "live" && (
             <span className="flex items-center gap-1 rounded-full bg-chalk/10 px-2 py-0.5 text-[10px] text-chalk">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${isA ? "bg-volt" : "bg-aqua"}`}
@@ -91,7 +98,7 @@ function ScoreSide({
             </span>
           )}
           {gamePoint && (
-            <span className="rounded-full bg-flame/20 px-2 py-0.5 text-[10px] font-bold text-flame">
+            <span className="rounded-full bg-sun/20 px-2 py-0.5 text-[10px] font-bold text-sun">
               {matchPoint ? "赛点" : "局点"}
             </span>
           )}
@@ -99,14 +106,7 @@ function ScoreSide({
       </div>
 
       <div className="score-digits mt-3 flex items-end justify-between" data-long={score >= 100}>
-        <span
-          key={`${side}-${score}`}
-          className={`stat-num motion-safe:animate-pop motion-reduce:transform-none text-5xl leading-none font-black sm:text-7xl ${
-            isA ? "text-volt" : "text-aqua"
-          }`}
-        >
-          {score}
-        </span>
+        <ScoreFlip score={score} className={isA ? "text-volt" : "text-aqua"} />
         <div className="mb-2 flex items-center gap-1">
           {Array.from({ length: state.gamesToWin }).map((_, index) => (
             <span
@@ -183,7 +183,8 @@ export function BoardController({
   const [locked, setLocked] = useState(false);
   const [focus, setFocus] = useState(false);
   const awake = useScreenWakeLock(canEdit && state.status === "live");
-  const scoringDisabled = busy || !canEdit || vision.busy || vision.active || locked;
+  const feedback = useScoreFeedback(state, busy, canEdit);
+  const { voice, vibration, motion } = feedback;
   const toggleFocus = async () => {
     setFocus(!focus);
     try {
@@ -205,6 +206,8 @@ export function BoardController({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [removed, setRemoved] = useState(false);
+  const [rematching, setRematching] = useState(false);
+  const scoringDisabled = busy || saving || deleting || rematching || !canEdit || vision.busy || vision.active || locked;
 
   const busyRef = useRef(false);
   const boardRef = useRef(board);
@@ -247,7 +250,7 @@ export function BoardController({
 
   const mutate = useCallback(
     async (payload: Mutation) => {
-      if (!canEdit || busyRef.current) return;
+      if (scoringDisabled || busyRef.current) return;
       const previous = boardRef.current;
       const optimistic: BoardSnapshot =
         payload.type === "undo"
@@ -265,10 +268,6 @@ export function BoardController({
       setBusy(true);
       setBoard(optimistic);
 
-      if (payload.type === "point" && "vibrate" in navigator) {
-        navigator.vibrate?.(8);
-      }
-
       try {
         const response = await fetch(`/api/boards/${previous.id}/events`, {
           method: "POST",
@@ -283,6 +282,7 @@ export function BoardController({
           throw new Error(data.error || "操作失败");
         }
         setBoard(data.board);
+        if (payload.type === "point") feedback.vibrate();
       } catch (error) {
         setBoard(previous);
         notify(error instanceof Error ? error.message : "操作失败");
@@ -292,7 +292,7 @@ export function BoardController({
         resume();
       }
     },
-    [canEdit, notify, pause, resume, setBoard],
+    [scoringDisabled, notify, pause, resume, setBoard, feedback],
   );
 
   const screenUrl =
@@ -402,6 +402,36 @@ export function BoardController({
   };
 
   const live = state.status === "live";
+  useScoreShortcuts({
+    disabled: scoringDisabled || settingsOpen,
+    swapped, undo, focus: toggleFocus,
+    point: player => {
+      if (live && !state.pendingGame) void mutate({ type: "point", player });
+    },
+  });
+
+  const rematch = async () => {
+    if (live || scoringDisabled || busyRef.current) return;
+    busyRef.current = true;
+    setRematching(true);
+    try {
+      const { name, playerA, playerB, targetScore, bestOf, firstServer, requireConfirm,
+        restSeconds, winnerReward, loserPenalty } = board;
+      const response = await fetch("/api/boards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, playerA, playerB, targetScore, bestOf, firstServer,
+          requireConfirm: requireConfirm ?? false, restSeconds, winnerReward, loserPenalty }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.board?.id) throw new Error(result.error || "创建失败");
+      window.location.assign(`/boards/${result.board.id}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "创建失败");
+      setRematching(false);
+      busyRef.current = false;
+    }
+  };
   const winnerName =
     state.winner === "A"
       ? state.playerA
@@ -410,7 +440,7 @@ export function BoardController({
         : null;
 
   return (
-    <div className={`shell score-console ${focus ? "score-focus" : ""}`}>
+    <div data-motion={motion.enabled} className={`shell score-console ${focus ? "score-focus" : ""}`}>
       <div className="score-header flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
           <Link
@@ -524,6 +554,23 @@ export function BoardController({
         </div>
       )}
 
+      {!live && !busy && (
+        <section className="match-finish panel">
+          {winnerName && motion.enabled && !archived && <Confetti />}
+          <div className="min-w-0">
+            <h2 className="truncate text-xl font-black">{winnerName ? winnerName + " 获胜" : "双方战平"}</h2>
+            <p className="text-sm text-fog">局分 {state.gamesA} : {state.gamesB} · {state.playerA} vs {state.playerB}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {canEdit && <button type="button" className="btn btn-primary btn-sm" disabled={scoringDisabled} onClick={rematch}>
+              {rematching ? "创建中…" : "再来一局"}
+            </button>}
+            <MatchPoster state={state} />
+            <Link href="/" className="btn btn-ghost btn-sm">首页</Link>
+          </div>
+        </section>
+      )}
+
       <div className={canEdit ? "score-layout" : "mt-4"}>
         <div className="min-w-0">
           <div className={`score-grid ${swapped ? "sides-swapped" : ""}`}>
@@ -539,11 +586,9 @@ export function BoardController({
 
             <div className="score-tools">
               <div className="score-actions panel">
-                <div className="flex items-center justify-between text-[11px] text-fog">
-                  <span>局分</span>
-                  <span>
-                    {state.gamesA} : {state.gamesB}
-                  </span>
+                <div className="score-summary flex items-center justify-between gap-2 text-fog">
+                  {live && !state.pendingGame && <ServiceCourt3D state={state} swapped={swapped} />}
+                  <span className="shrink-0">局分　{swapped ? state.gamesB : state.gamesA} : {swapped ? state.gamesA : state.gamesB}</span>
                 </div>
                 <div className="score-status text-center">
                   {state.deuce && live && (
@@ -643,7 +688,11 @@ export function BoardController({
             {vision.active ? "正在复核，请在回放区确认本球" : live && awake ? "屏幕常亮" : ""}
           </p>}
         </div>
-        {canEdit && <InstantReplay vision={vision} state={state} disabled={busy || saving || deleting || locked} onBoard={setBoard}/>}
+        {canEdit && <InstantReplay vision={vision} state={state} disabled={busy || saving || deleting || locked || rematching}
+          onBoard={next => {
+            setBoard(next);
+            if (next.events.length > board.events.length && next.events.at(-1)?.type === "point") feedback.vibrate();
+          }}/>}
       </div>
       {board.winnerReward || board.loserPenalty ? (
         <div className="mt-6">
@@ -703,6 +752,22 @@ export function BoardController({
         <section className="panel p-5">
           {canEdit ? (
             <>
+              <div className="score-preferences">
+                <h2 className="font-bold text-sm">本机计分偏好</h2>
+                <div className="replay-controls my-3">
+                  {voice.supported && <button type="button" aria-pressed={voice.enabled} onClick={voice.toggle}>
+                    语音{voice.enabled ? "开" : "关"}
+                  </button>}
+                  {mounted && typeof navigator.vibrate === "function" &&
+                    <button type="button" aria-pressed={vibration.enabled} onClick={vibration.toggle}>
+                      震动{vibration.enabled ? "开" : "关"}
+                    </button>}
+                  <button type="button" aria-pressed={motion.enabled} onClick={motion.toggle}>
+                    动画{motion.enabled ? "开" : "关"}
+                  </button>
+                </div>
+                <p className="shortcut-hint text-xs text-fog">A 左侧加分　D 右侧加分　Z 撤销　F 全屏</p>
+              </div>
               <button
                 type="button"
                 onClick={() => setSettingsOpen((value) => !value)}

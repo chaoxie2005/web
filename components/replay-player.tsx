@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { ReplayZoom } from "./replay-zoom";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { VisionClip } from "@/lib/types";
 import type { LineCall } from "@/lib/vision-geometry";
 import { CameraSelector } from "./camera-selector";
@@ -50,13 +51,82 @@ export function ReplayPlayer({ base, clips, onCall }: {
       </button>)}
     </div>}
     {onCall ? <VisionLineCheck key={clip.id} {...props} videoRef={video} onCall={onCall}/> :
-      <video key={clip.id} ref={video} {...props} controls playsInline preload="metadata"
-        className="w-full rounded-xl bg-black" aria-label={clip.cameraName+" 回放"}/>}
+      <ReplayZoom key={clip.id} video={video}>
+        <video ref={video} {...props} controls playsInline preload="metadata"
+        className="w-full rounded-xl bg-black" aria-label={clip.cameraName+" 回放"}/>
+      </ReplayZoom>}
     <div className="replay-controls">
       {[.25,.5,1].map(rate => <button type="button" key={rate} aria-pressed={speed === rate} onClick={() => setRate(rate)}>{rate}×</button>)}
       <button type="button" onClick={() => step(-.1)}>−0.1 秒</button>
       <button type="button" onClick={() => step(.1)}>+0.1 秒</button>
     </div>
+    <ReplayLoop key={clip.id} video={video} />
     {error && <p role="alert" className="text-sm text-sun">{error}</p>}
   </div>;
+}
+
+function ReplayLoop({ video }: { video: RefObject<HTMLVideoElement | null> }) {
+  const [start, setStart] = useState<number | null>(null);
+  const [end, setEnd] = useState<number | null>(null);
+  const [looping, setLooping] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    const el = video.current;
+    if (!el || !looping || start === null || end === null) return;
+    let frame = 0;
+    function stop() { cancelAnimationFrame(frame); }
+    function repeat() {
+      if (!el || start === null || end === null) return;
+      stop();
+      if (!el.seeking && (el.currentTime >= end || el.ended)) {
+        try {
+          el.currentTime = start;
+          if (el.ended || el.paused) void el.play().catch(failed);
+        } catch { failed(); return; }
+      }
+      if (!el.paused) frame = requestAnimationFrame(repeat);
+    }
+    function failed() {
+      setLooping(false);
+      setMessage("该片段无法循环，请使用视频进度条。");
+    }
+    el.addEventListener("play", repeat);
+    el.addEventListener("ended", repeat);
+    el.addEventListener("pause", stop);
+    try {
+      el.currentTime = start;
+      void el.play().then(repeat, failed);
+    } catch { failed(); }
+    return () => {
+      stop();
+      el.removeEventListener("play", repeat);
+      el.removeEventListener("ended", repeat);
+      el.removeEventListener("pause", stop);
+    };
+  }, [video, looping, start, end]);
+
+  const mark = (first: boolean) => {
+    const el = video.current;
+    if (!el?.readyState) { setMessage("请先加载视频。"); return; }
+    if (!first && (start === null || el.currentTime - start < .1)) {
+      setMessage("终点需在起点之后至少 0.1 秒。");
+      return;
+    }
+    setMessage("");
+    setLooping(false);
+    if (first) {
+      setStart(el.currentTime);
+      setEnd(null);
+    } else setEnd(el.currentTime);
+  };
+  return <>
+    <div className="replay-controls">
+      <button type="button" onClick={() => mark(true)}>{start === null ? "标记起点" : `起点 ${start.toFixed(2)}s`}</button>
+      <button type="button" disabled={start === null} onClick={() => mark(false)}>{end === null ? "标记终点" : `终点 ${end.toFixed(2)}s`}</button>
+      <button type="button" disabled={end === null} aria-pressed={looping}
+        onClick={() => { setMessage(""); setLooping(!looping); }}>{looping ? "停止循环" : "循环播放"}</button>
+    </div>
+    {message && <p role="status" className="text-xs text-sun">{message}</p>}
+  </>;
 }

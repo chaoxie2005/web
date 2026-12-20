@@ -1,5 +1,6 @@
 "use client";
 
+import { ScoreFlip } from "./score-flip";
 import { useState } from "react";
 import { IconLive, IconUndo } from "@/components/icons";
 
@@ -15,8 +16,6 @@ export function HeroScorePreview() {
   const [serving, setServing] = useState<"A" | "B">("A");
   const [lastPoint, setLastPoint] = useState<"A" | "B" | null>(null);
   const [history, setHistory] = useState<PointHistory[]>([]);
-  const [animatingA, setAnimatingA] = useState(false);
-  const [animatingB, setAnimatingB] = useState(false);
 
   const addPoint = (player: "A" | "B") => {
     setHistory((prev) => [...prev.slice(-49), { scoreA, scoreB, serving }]);
@@ -24,13 +23,9 @@ export function HeroScorePreview() {
     if (player === "A") {
       setScoreA((prev) => prev + 1);
       setServing("A");
-      setAnimatingA(true);
-      setTimeout(() => setAnimatingA(false), 300);
     } else {
       setScoreB((prev) => prev + 1);
       setServing("B");
-      setAnimatingB(true);
-      setTimeout(() => setAnimatingB(false), 300);
     }
   };
 
@@ -45,7 +40,7 @@ export function HeroScorePreview() {
   };
 
   return (
-    <div className="panel relative overflow-hidden p-5 sm:p-6">
+    <div className="preview-board panel relative overflow-hidden p-5 sm:p-6">
       <div className="relative flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1.5 rounded-full border border-flame/40 bg-flame/15 px-2.5 py-0.5 text-[11px] font-semibold text-flame">
           <IconLive className="live-dot h-2 w-2" />
@@ -75,13 +70,7 @@ export function HeroScorePreview() {
               </span>
             )}
           </p>
-          <p
-            className={`stat-num mt-2 text-5xl min-[380px]:text-6xl sm:text-7xl leading-none font-black text-volt transition-transform ${
-              animatingA ? "animate-pop" : ""
-            }`}
-          >
-            {scoreA}
-          </p>
+          <ScoreFlip score={scoreA} className="mt-2 text-5xl min-[380px]:text-6xl sm:text-7xl text-volt" />
           <p className="mt-2 text-[11px] text-fog">已赢 1 局</p>
         </button>
 
@@ -116,18 +105,12 @@ export function HeroScorePreview() {
               </span>
             )}
           </p>
-          <p
-            className={`stat-num mt-2 text-5xl min-[380px]:text-6xl sm:text-7xl leading-none font-black text-aqua transition-transform ${
-              animatingB ? "animate-pop" : ""
-            }`}
-          >
-            {scoreB}
-          </p>
-          <p className="mt-2 text-[11px] text-fog">黄牌 1</p>
+          <ScoreFlip score={scoreB} className="mt-2 text-5xl min-[380px]:text-6xl sm:text-7xl text-aqua" />
+          <p className="mt-2 text-[11px] text-fog">已赢 0 局</p>
         </button>
       </div>
 
-      <div className="relative mt-6 flex flex-wrap items-center gap-2 text-xs">
+      <div className="relative mt-4 flex flex-wrap items-center gap-2 text-xs">
         <button
           type="button"
           onClick={() => addPoint("A")}

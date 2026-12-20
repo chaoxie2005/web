@@ -1,3 +1,4 @@
+import { CameraStatus, isOnline } from "./camera-selector";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -24,8 +25,7 @@ export function InstantReplay({ vision, state, disabled, onBoard }: {
       panel.current?.scrollIntoView({ block: "start" });
     }
   }, [active]);
-  const online = session?.cameras.filter(c => c.lastSeenAt !== c.createdAt &&
-    Date.now() - Date.parse(c.lastSeenAt) < 15000).length ?? 0;
+  const online = session?.cameras.filter(camera => isOnline(camera)).length ?? 0;
   const perform = async (decision?: Side | "unknown") => {
     if (decision && !window.confirm(decision === "unknown" ? "结束复核，保持当前比分？" :
       "确认给 " + (decision === "A" ? state.playerA : state.playerB) + " 加 1 分？")) return;
@@ -43,7 +43,7 @@ export function InstantReplay({ vision, state, disabled, onBoard }: {
   };
   const blocked = disabled || busy;
   const canScore = state.status === "live" && !state.pendingGame;
-  return <section ref={panel} className="panel instant-replay" aria-label="即时回放">
+  return <section ref={panel} className="panel instant-replay" data-reviewing={active || history} aria-label="即时回放">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-bold">即时回放</h2>
       <Link className="text-sm font-semibold text-volt" href={`/boards/${state.id}/vision`}>管理机位与判线 →</Link>
@@ -62,6 +62,7 @@ export function InstantReplay({ vision, state, disabled, onBoard }: {
       </button>}
       {(active || history) && !!review?.clips.length &&
         <ReplayPlayer key={review.id} base={base} clips={review.clips}/>}
+      {session.cameras.length > 0 && <CameraStatus cameras={session.cameras} review={active ? review : null} />}
       {active && review && <div className="grid grid-cols-2 gap-2">
         {(["A","B"] as const).map(side => <button key={side} type="button" className="btn btn-ghost min-w-0"
           disabled={blocked || !canScore || !review.clips.length || !!review.decision && review.decision !== side}

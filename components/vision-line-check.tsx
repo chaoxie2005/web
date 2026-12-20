@@ -1,5 +1,6 @@
 "use client";
 
+import { ReplayZoom } from "./replay-zoom";
 import { useRef, useState } from "react";
 
 import { classifyLine, type LineCall, type VisionPoint } from "@/lib/vision-geometry";
@@ -118,7 +119,9 @@ export function VisionLineCheck({ src, onCall, videoRef, onError, onLoadedMetada
 
   return (
     <div className="space-y-3">
-      <video ref={videoRef} onError={onError} onLoadedMetadata={onLoadedMetadata} src={src} controls playsInline preload="metadata" className="w-full rounded-xl bg-black" aria-label="争议球录像" />
+      <ReplayZoom video={videoRef}>
+        <video ref={videoRef} onError={onError} onLoadedMetadata={onLoadedMetadata} src={src} controls playsInline preload="metadata" className="w-full rounded-xl bg-black" aria-label="争议球录像" />
+      </ReplayZoom>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={capture} className="btn btn-ghost btn-sm">暂停在落地帧并标记</button>
         {captured && <button type="button" onClick={() => { setPoints([]); setCall(null); setAutoMessage(""); onCall("uncertain"); draw([]); }} className="btn btn-ghost btn-sm">重新标记</button>}

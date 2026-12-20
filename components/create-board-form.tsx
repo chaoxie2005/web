@@ -1,5 +1,6 @@
 "use client";
 
+import { MatchPresets } from "./match-presets";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -19,6 +20,7 @@ import type { BoardSnapshot, Side } from "@/lib/types";
 
 export function CreateBoardForm() {
   const router = useRouter();
+  const [doubles, setDoubles] = useState(false);
   const [name, setName] = useState("周六球局");
   const [playerA, setPlayerA] = useState("我方");
   const [playerB, setPlayerB] = useState("对手");
@@ -101,7 +103,16 @@ export function CreateBoardForm() {
   };
 
   return (
-    <form onSubmit={submit} className="panel space-y-6 p-5 sm:p-7">
+    <form onSubmit={submit} className="panel match-setup space-y-6 p-5 sm:p-7">
+      <MatchPresets apply={preset => {
+        setDoubles(preset.doubles);
+        setTargetInput(String(preset.points));
+        setBestOfInput(String(preset.games));
+        setName(current => ["周六球局", "双打练习", "快速单打", "标准单打", "标准双打"].includes(current) ? preset.label : current);
+        setPlayerA(current => ["我方", "我方组合"].includes(current) ? preset.doubles ? "我方组合" : "我方" : current);
+        setPlayerB(current => ["对手", "对手组合"].includes(current) ? preset.doubles ? "对手组合" : "对手" : current);
+        setError(undefined);
+      }} />
       <div>
         <label className="label" htmlFor="name">
           比赛名称
@@ -119,7 +130,7 @@ export function CreateBoardForm() {
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor="player-a">
-            A 方选手
+            A 方{doubles ? "组合（两人姓名）" : "选手"}
           </label>
           <input
             id="player-a"
@@ -131,7 +142,7 @@ export function CreateBoardForm() {
         </div>
         <div>
           <label className="label" htmlFor="player-b">
-            B 方选手
+            B 方{doubles ? "组合（两人姓名）" : "选手"}
           </label>
           <input
             id="player-b"

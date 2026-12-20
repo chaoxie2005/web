@@ -22,8 +22,8 @@ import type { SessionUser } from "@/lib/types";
 const NAV = [
   { href: "/", label: "首页", icon: IconHome },
   { href: "/boards", label: "记分牌", icon: IconScore },
-  { href: "/calendar", label: "日历", icon: IconCalendar },
-  { href: "/forum", label: "论坛", icon: IconForum },
+  { href: "/calendar", label: "打球日历", icon: IconCalendar },
+  { href: "/forum", label: "球友圈", icon: IconForum },
   { href: "/me", label: "我的", icon: IconUser },
 ];
 
@@ -64,6 +64,7 @@ export function SiteChrome({
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={isActive(item.href) ? "page" : undefined}
                   transitionTypes={["page-nav"]}
                   className={`rounded-full px-4 py-1.5 text-xs font-semibold tracking-wide transition focus-visible:outline-2 focus-visible:outline-volt focus-visible:outline-offset-2 motion-safe:active:scale-[0.98] motion-reduce:transform-none ${
                     isActive(item.href)
@@ -126,7 +127,7 @@ export function SiteChrome({
       {!hideBottomNav && (
         <nav
           style={{ viewTransitionName: "site-bottom-nav" }}
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-line/70 bg-ink/90 pb-[env(safe-area-inset-bottom)] shadow-lg backdrop-blur-sm lg:hidden"
+          className="mobile-match-nav fixed inset-x-0 bottom-0 z-40 border-t border-line/70 bg-ink/90 pb-[env(safe-area-inset-bottom)] shadow-lg backdrop-blur-sm lg:hidden"
         >
           <div
             className={`mx-auto grid max-w-md ${

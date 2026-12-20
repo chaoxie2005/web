@@ -14,11 +14,11 @@ export const VOICE_STORAGE_KEY = "badminton.voice";
  * - 只有比分/局分/胜负变化时才说话，轮询到相同状态不会重复；
  * - 浏览器不支持 speechSynthesis 时返回 supported=false，由调用方隐藏入口。
  */
-export function useVoiceAnnouncement(state: BoardState) {
+export function useVoiceAnnouncement(state: BoardState, storageKey = VOICE_STORAGE_KEY, active = true) {
   const [enabled, setEnabled] = useState(false);
   const [supported, setSupported] = useState(false);
   const previous = useRef<BoardState | null>(null);
-  const hydrated = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   const voices = useRef<SpeechSynthesisVoice[]>([]);
 
   // Chrome 首次调用 getVoices() 常返回空数组，音色列表就绪后会触发 voiceschanged。
@@ -39,37 +39,40 @@ export function useVoiceAnnouncement(state: BoardState) {
     const available =
       typeof window !== "undefined" && "speechSynthesis" in window;
     setSupported(available);
-    if (available) {
+    if (available && active) {
       try {
-        if (window.localStorage.getItem(VOICE_STORAGE_KEY) === "1") {
+        if (window.localStorage.getItem(storageKey) === "1") {
           setEnabled(true);
         }
       } catch {
         // 隐私模式等场景读不到 localStorage，按默认关闭处理
       }
     }
-    hydrated.current = true;
-  }, []);
+    setHydrated(true);
+  }, [active, storageKey]);
 
   useEffect(() => {
-    if (!hydrated.current || typeof window === "undefined") return;
+    if (!hydrated || !active || typeof window === "undefined") return;
     try {
-      window.localStorage.setItem(VOICE_STORAGE_KEY, enabled ? "1" : "0");
+      window.localStorage.setItem(storageKey, enabled ? "1" : "0");
     } catch {
       // ignore
     }
     if (!enabled) {
       window.speechSynthesis?.cancel();
     }
-  }, [enabled]);
+  }, [enabled, active, storageKey, hydrated]);
 
   useEffect(() => {
     const previousState = previous.current;
     previous.current = state;
-    if (!enabled || !supported) return;
+    if (!enabled || !supported || !active) return;
     const line = buildAnnouncement(previousState, state);
-    if (line) speak(line);
-  }, [state, enabled, supported]);
+    if (!line) return;
+    const serve = storageKey !== VOICE_STORAGE_KEY && state.status === "live" && !state.pendingGame
+      ? `，${state.serving === "A" ? state.playerA : state.playerB}发球` : "";
+    speak(line + serve);
+  }, [state, enabled, supported, active, storageKey]);
 
   function speak(line: string) {
     if (typeof window === "undefined") return;

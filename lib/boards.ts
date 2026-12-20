@@ -1,4 +1,4 @@
-import { devArchiveBoard, devCreateBoard, devDeleteBoard, devGetBoard, devListAllBoards, devListArchivedBoards, devListBoards, devListBoardsPage, devRestoreBoard, devSetEvents, devUpdateBoardMeta, } from "@/lib/mysql-store";
+import { getDb, devArchiveBoard, devCreateBoard, devDeleteBoard, devGetBoard, devListAllBoards, devListArchivedBoards, devListBoards, devListBoardsPage, devRestoreBoard, devSetEvents, devUpdateBoardMeta, } from "@/lib/mysql-store";
 import { AppError } from "@/lib/errors";
 import { deriveState, normalizeNewBoard, normalizePatch } from "@/lib/scoring";
 import type { BoardEvent, BoardRecord, BoardSnapshot, NewBoardInput, } from "@/lib/types";
@@ -9,6 +9,18 @@ function toSnapshot(board: BoardRecord): BoardSnapshot {
 export async function listMyBoards(ownerId: string, limit: 3 | 60 = 60): Promise<BoardSnapshot[]> {
     const boards = await devListBoards(ownerId, limit);
     return boards.map(toSnapshot);
+}
+/** ISO timestamps are stored in UTC. Bound the query to the current Shanghai month. */
+export async function countBoardsThisMonth(ownerId: string) {
+    const offset = 8 * 60 * 60 * 1000;
+    const local = new Date(Date.now() + offset);
+    const boundary = (month: number) =>
+        new Date(Date.UTC(local.getUTCFullYear(), month, 1) - offset).toISOString();
+    const month = local.getUTCMonth();
+    const row = await getDb().prepare(
+        "SELECT COUNT(*) AS total FROM boards WHERE owner_id = ? AND archived_at IS NULL AND created_at >= ? AND created_at < ?",
+    ).get(ownerId, boundary(month), boundary(month + 1));
+    return Number(row?.total ?? 0);
 }
 export const BOARD_PAGE_SIZE = 12;
 export async function listMyBoardsPage(ownerId: string, requestedPage: number): Promise<{

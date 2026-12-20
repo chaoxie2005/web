@@ -5,64 +5,47 @@ import { HeroScorePreview } from "@/components/hero-score-preview";
 import {
   IconChevronRight,
   IconForum,
+  IconCalendar,
+  IconExpand,
   IconLive,
   IconPlus,
-  IconScore,
 } from "@/components/icons";
 import { getSessionUser } from "@/lib/auth";
-import { listMyBoards } from "@/lib/boards";
+import { listMyBoards, countBoardsThisMonth } from "@/lib/boards";
 import { deriveState } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 
 const FEATURES = [
-  {
-    icon: IconScore,
-    title: "记分牌",
-    desc: "自动结算局分，切换发球权，支持撤回。",
-    status: "已上线",
-    href: "/boards/new",
-  },
-  {
-    icon: IconLive,
-    title: "大屏看分",
-    desc: "分享比赛链接，在电视或平板上看分。",
-    status: "已上线",
-    href: "/boards",
-  },
-  {
-    icon: IconForum,
-    title: "球友论坛",
-    desc: "发帖约球、聊装备、复盘比赛，支持楼中楼评论和点赞。",
-    status: "已上线",
-    href: "/forum",
-  },
-  {
-    icon: IconLive,
-    title: "多机位回放",
-    desc: "用其他手机拍摄，争议球结束后在记分牌上请求慢放，人工确认得分。",
-    status: "试用",
-    href: "/boards",
-  },
+  { icon: IconExpand, title: "大屏看分", desc: "电视、平板实时同步", href: "/boards", suffix: "screen" },
+  { icon: IconLive, title: "多机位回放", desc: "连接拍摄手机，慢放判线", href: "/boards", suffix: "vision" },
+  { icon: IconCalendar, title: "打球日历", desc: "记录每次上场时长", href: "/calendar" },
+  { icon: IconForum, title: "球友约球", desc: "找搭档，约场地", href: "/forum" },
 ];
 
 export default async function HomePage() {
   const user = await getSessionUser();
-  const boards = user ? await listMyBoards(user.id, 3) : [];
+  const [boards, monthCount] = user
+    ? await Promise.all([listMyBoards(user.id, 3), countBoardsThisMonth(user.id)])
+    : [[], 0] as const;
+  const matches = boards.map(deriveState).sort((a, b) => Number(b.status === "live") - Number(a.status === "live"));
+  const current = matches.find(match => match.status === "live");
 
   return (
-    <div>
-      <section className="shell py-5 sm:py-9">
+    <div className="match-home">
+      <section className="shell py-4 sm:py-7">
         <div className="match-hero">
           <div className="hero-copy">
             <p className="broadcast-label">羽球局　/　BADMINTON</p>
             <h1>每一分，<br/><span>都看得清。</span></h1>
-            <p className="hero-description">手机计分，大屏同步。遇到争议球，<br className="hidden sm:block"/>随时切换机位，慢放看清落点。</p>
+            <p className="hero-description">手机计分，大屏同步。<br/>切换机位，慢放看清每一次落点。</p>
             <div className="flex flex-wrap gap-2">
               <Link href={user ? "/boards/new" : "/login?next=/boards/new"} className="btn hero-start">
                 <IconPlus className="size-4"/> 开始比赛
               </Link>
-              <Link href="/boards" className="btn hero-boards">我的记分牌</Link>
+              <Link href={current ? `/boards/${current.id}` : "/boards"} className="btn hero-boards">
+                {current ? "继续比赛" : "我的记分牌"} <IconChevronRight className="size-4" />
+              </Link>
             </div>
           </div>
           <SceneLoader/>
@@ -72,7 +55,8 @@ export default async function HomePage() {
       {boards.length > 0 && (
         <section className="shell pb-8">
           <div className="flex items-end justify-between">
-            <h2 className="text-lg font-bold tracking-tight">继续上一局</h2>
+            <h2 className="text-lg font-bold tracking-tight">近期比赛</h2>
+            <span className="mr-auto ml-4 text-sm text-fog">本月新建 {monthCount} 场</span>
             <Link
               href="/boards"
               className="flex items-center gap-1 text-xs text-fog hover:text-chalk"
@@ -82,13 +66,12 @@ export default async function HomePage() {
             </Link>
           </div>
           <div className="stagger mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {boards.map((board) => {
-              const state = deriveState(board);
+            {matches.map((state) => {
               return (
                 <Link
-                  key={board.id}
-                  href={`/boards/${board.id}`}
-                  className="panel group p-4 transition hover:border-volt/30"
+                  key={state.id}
+                  href={`/boards/${state.id}`}
+                  className="panel recent-match group p-4 transition hover:border-volt/30"
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="truncate font-semibold text-chalk">
@@ -134,8 +117,8 @@ export default async function HomePage() {
               return (
                 <Link
                   key={feature.title}
-                  href={feature.href}
-                  className="panel group flex gap-2 p-3.5 transition hover:border-fog/30"
+                  href={feature.suffix && current ? `/boards/${current.id}/${feature.suffix}` : feature.href}
+                  className="panel arena-tool group flex items-center gap-3 p-4 transition hover:border-fog/30"
                 >
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-court-800 text-volt">
                     <Icon className="h-5 w-5" />
@@ -143,11 +126,6 @@ export default async function HomePage() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold">{feature.title}</h3>
-                      <span
-                        className="rounded-full bg-volt/15 px-2 py-0.5 text-[10px] font-semibold text-volt"
-                      >
-                        {feature.status}
-                      </span>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-fog">
                       {feature.desc}

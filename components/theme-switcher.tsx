@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-export type ThemeKey = "dark" | "light" | "sand" | "cyber" | "wimbledon" | "glacier";
+export type ThemeKey = "system" | "dark" | "light" | "sand" | "cyber" | "wimbledon" | "glacier";
 
 export interface ThemeOption {
   id: ThemeKey;
@@ -14,11 +14,18 @@ export interface ThemeOption {
 
 export const THEMES: ThemeOption[] = [
   {
+    id: "system",
+    name: "跟随系统",
+    tagline: "根据设备自动切换明暗",
+    bgHex: "bg-[#061612]",
+    accentHex: "bg-[#f4f6f9]",
+  },
+  {
     id: "dark",
-    name: "曜石深黑",
-    tagline: "极简纯粹 · 护眼夜空黑",
-    bgHex: "bg-[#0a0c10]",
-    accentHex: "bg-[#00f59b]",
+    name: "夜场墨绿",
+    tagline: "深绿球场与青柠绿",
+    bgHex: "bg-[#061612]",
+    accentHex: "bg-[#c9f65a]",
   },
   {
     id: "light",
@@ -44,7 +51,7 @@ export const THEMES: ThemeOption[] = [
 ];
 
 export function ThemeSwitcher({ className = "" }: { className?: string }) {
-  const [current, setCurrent] = useState<ThemeKey>("dark");
+  const [current, setCurrent] = useState<ThemeKey>("system");
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -53,18 +60,16 @@ export function ThemeSwitcher({ className = "" }: { className?: string }) {
       let saved = localStorage.getItem("badminton_theme") as ThemeKey | null;
       if (saved === "wimbledon") saved = "sand";
       if (saved === "glacier") saved = "cyber";
-      if (saved && THEMES.some((t) => t.id === saved)) {
-        setCurrent(saved);
-        document.documentElement.setAttribute("data-theme", saved);
-      } else {
-        const isSystemLight = window.matchMedia("(prefers-color-scheme: light)").matches;
-        const initial = isSystemLight ? "light" : "dark";
-        setCurrent(initial);
-        document.documentElement.setAttribute("data-theme", initial);
+      if (saved && THEMES.some(t => t.id === saved)) setCurrent(saved);
+    } catch { /* Use the system setting. */ }
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const update = () => {
+      if (!localStorage.getItem("badminton_theme")) {
+        document.documentElement.dataset.theme = media.matches ? "light" : "dark";
       }
-    } catch {
-      // ignore
-    }
+    };
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
   }, []);
 
   useEffect(() => {
@@ -91,9 +96,11 @@ export function ThemeSwitcher({ className = "" }: { className?: string }) {
     setCurrent(theme);
     setOpen(false);
     const apply = () => {
+      const system = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = theme === "system" ? system : theme;
       try {
-        localStorage.setItem("badminton_theme", theme);
-        document.documentElement.setAttribute("data-theme", theme);
+        if (theme === "system") localStorage.removeItem("badminton_theme");
+        else localStorage.setItem("badminton_theme", theme);
       } catch {
         // ignore
       }

@@ -6,25 +6,32 @@ export function SceneLoader() {
   const target = useRef<HTMLDivElement>(null);
   const [paused, setPaused] = useState(false);
   const [available, setAvailable] = useState(false);
+  const scene = useRef<ReturnType<typeof import("./badminton-scene").mountScene> | null>(null);
+  const isPaused = useRef(false);
   useEffect(() => {
     const host = target.current!;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     if (!window.WebGL2RenderingContext || !window.IntersectionObserver ||
         (navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData) return;
     let visible = false, generation = 0;
-    let dispose: (() => void) | undefined;
+    const fallback = () => {
+      scene.current?.dispose();
+      scene.current = null;
+      setAvailable(false);
+    };
     let timer: number;
     const update = () => {
       const token = ++generation;
       clearTimeout(timer);
-      dispose?.();
-      dispose = undefined;
-      if (!visible || document.hidden || paused || motion.matches) return;
+      if (motion.matches) return fallback();
+      const running = visible && !document.hidden && !isPaused.current;
+      if (scene.current) return scene.current.running(running);
+      if (!running) return;
       timer = window.setTimeout(async () => {
         try {
           const { mountScene } = await import("./badminton-scene");
           if (generation !== token) return;
-          dispose = mountScene(host);
+          scene.current = mountScene(host, fallback);
           setAvailable(true);
         } catch { setAvailable(false); }
       }, 180);
@@ -42,9 +49,10 @@ export function SceneLoader() {
       document.removeEventListener("visibilitychange", update);
       motion.removeEventListener("change", update);
       clearTimeout(timer);
-      dispose?.();
+      scene.current?.dispose();
+      scene.current = null;
     };
-  }, [paused]);
+  }, []);
   return <div className="arena">
     <div className="arena-stage" ref={target} aria-hidden="true">
       <svg viewBox="0 0 460 320" fill="none">
@@ -57,8 +65,15 @@ export function SceneLoader() {
         </g>
       </svg>
     </div>
-    {available && <button type="button" className="arena-toggle motion-reduce:hidden" onClick={() => setPaused(!paused)}>
+    {available && <div className="arena-controls motion-reduce:hidden">
+      {!paused && <button type="button" onClick={() => scene.current?.swing()}>扣杀</button>}
+      <button type="button" onClick={() => {
+        isPaused.current = !paused;
+        setPaused(!paused);
+        scene.current?.running(paused);
+      }}>
       {paused ? "播放动画" : "暂停动画"}
-    </button>}
+      </button>
+    </div>}
   </div>;
 }
